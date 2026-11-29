@@ -17,11 +17,11 @@ dependencies = [
 ]
 
 [project.urls]
-Changelog = "https://github.com/youngslin/AUTO-MAS-OkNte-Adapter/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter/blob/main/CHANGELOG.md"
 Documentation = "https://doc.auto-mas.top/developer/"
 Homepage = "https://auto-mas.top"
-Issues = "https://github.com/youngslin/AUTO-MAS-OkNte-Adapter/issues"
-Repository = "https://github.com/youngslin/AUTO-MAS-OkNte-Adapter"
+Issues = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter/issues"
+Repository = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter"
 
 [tool.setuptools.packages.find]
 where = ["src"]
