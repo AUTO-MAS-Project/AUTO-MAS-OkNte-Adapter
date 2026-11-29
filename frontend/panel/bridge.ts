@@ -9,7 +9,7 @@ type Config = Record<string, Record<string, ConfigValue>>
 type Snapshot = { config: Config }
 type Target =
   | { kind: 'script' | 'user'; scriptId: string; userId: string | null }
-  | { kind: 'plan'; planId: string }
+  | { kind: 'plan'; planId: string; day?: string }
 type State = { locale: string; i18nRevision: number; locked: boolean; busy: boolean }
 type Method = 'GET' | 'POST' | 'PUT'
 type Change = { group: string; field: string; value: ConfigValue }
@@ -135,6 +135,7 @@ export function usePanel() {
 
   return {
     config, disabled, working, error, status, t, initialize, report, run, editor, save,
+    requestedPlanDay: computed(() => target.value?.kind === 'plan' ? target.value.day : undefined),
     saveField: (group: string, field: string, value: ConfigValue) => save([{ group, field, value }]),
     value: (group: string, field: string) => config.value[group]?.[field],
     pickPath: async (mode: 'file' | 'folder', defaultPath?: string, filters?: Filters) =>

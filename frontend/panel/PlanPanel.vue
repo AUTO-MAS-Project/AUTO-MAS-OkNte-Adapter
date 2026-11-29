@@ -36,8 +36,10 @@ async function loadOverview(refresh = false) {
   loadedMode.value = planMode.value
   const next = await panel.editor<Overview>('GET')
   overview.value = next
-  if (!slot.value) await loadSlot(next.currentSlot)
-  else {
+  if (!slot.value) {
+    const requestedDay = panel.requestedPlanDay.value
+    await loadSlot(requestedDay && next.slots.includes(requestedDay) ? requestedDay : next.currentSlot)
+  } else {
     const selected = next.slots.includes(slot.value.day) ? slot.value.day : next.currentSlot
     if ((refresh || selected !== slot.value.day) &&
       (!dirty.value || await panel.confirm(t('plan.discardDraft')))) {
