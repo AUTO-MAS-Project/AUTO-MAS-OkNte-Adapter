@@ -269,9 +269,10 @@ def _sanitize_dict_patch(
     return cleaned
 
 
-def list_configs(
+def list_configs_with_warnings(
     script_id: str, user_id: str
-) -> tuple[list[dict[str, Any]], dict[str, Any], Path]:
+) -> tuple[list[dict[str, Any]], dict[str, str], Path, list[str]]:
+    """从同一次扫描和同步返回面板配置及发现告警。"""
     script_config, mas_config_dir, catalog, sync_result = _oknte_mas_config_context(
         script_id, user_id
     )
@@ -395,16 +396,17 @@ def list_configs(
             }
         )
 
-    return result, option_labels, mas_config_dir
+    return result, option_labels, mas_config_dir, list(catalog.warnings)
 
 
-def list_configs_with_warnings(
+def list_configs(
     script_id: str, user_id: str
-) -> tuple[list[dict[str, Any]], dict[str, str], Path, list[str]]:
-    """供面板私有接口调用：同时返回插件发现告警列表。"""
-    _, _, catalog, _ = _oknte_mas_config_context(script_id, user_id)
-    files, option_labels, mas_config_dir = list_configs(script_id, user_id)
-    return files, option_labels, mas_config_dir, list(catalog.warnings)
+) -> tuple[list[dict[str, Any]], dict[str, str], Path]:
+    """保留旧 HTTP 和 MCP 接口的三个返回项。"""
+    files, option_labels, mas_config_dir, _ = list_configs_with_warnings(
+        script_id, user_id
+    )
+    return files, option_labels, mas_config_dir
 
 
 def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:

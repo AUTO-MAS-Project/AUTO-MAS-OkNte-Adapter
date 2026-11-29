@@ -494,3 +494,77 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
         assert required <= assets <= set(archive.namelist())
         for asset in assets:
             assert archive.read(asset) == (PACKAGE.parent / asset).read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_account_panel_reads_and_syncs_plugin_configs_once(
+    editor, tmp_path, monkeypatch
+):
+    from auto_mas_oknte_adapter import api_service
+
+    client, frontend, script, user, _ = editor
+    root = tmp_path / "OK-NTE third party probe"
+    root.mkdir()
+    (root / "ok-nte.exe").touch()
+    (root / "_internal").mkdir()
+    native = root / "configs"
+    native.mkdir()
+    plug = root / "ok_tasks" / "ExamplePlugin"
+    plug.mkdir(parents=True)
+    (plug / "manifest.json").write_text(
+        json.dumps(
+            {"script_name": "Sample Plugin", "tasks": [["task.py", "SampleTask"]]}
+        ),
+        encoding="utf-8",
+    )
+    source = plug / "task.py"
+    source.write_text(
+        'raise RuntimeError("must not be executed")\n'
+        "class SampleTask(BaseTask):\n"
+        '    name = "Sample task"\n'
+        '    default_config = {"enabled": True, "threshold": 7}\n',
+        encoding="utf-8",
+    )
+    original = native / "SampleTask.json"
+    original.write_text('{"threshold":9}', encoding="utf-8")
+    response = await client.put(
+        f"/api/plugin/{NAME}/editor/script/{script.uid}/root",
+        headers=editor_headers(frontend, "script"),
+        json={"rootPath": str(root)},
+    )
+    assert response.status_code == 200, response.text
+    attempts = []
+    real = api_service.ensure_quick_config_dir_with_sync
+
+    def tracker(*a, **kw):
+        attempts.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(api_service, "ensure_quick_config_dir_with_sync", tracker)
+    url = f"/api/plugin/{NAME}/editor/user/{script.uid}/{user.uid}"
+    headers = editor_headers(frontend, "user")
+    response = await client.post(f"{url}/configs/list", headers=headers)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    row = next(x for x in data["files"] if x["filename"] == "SampleTask.json")
+    assert row["source"]["metadataSource"] == "ast" and row["editable"], row
+    values = {x["name"]: x["value"] for x in row["fields"]}
+    assert values == {"enabled": True, "threshold": 9}, values
+    assert len(attempts) == 1, attempts
+
+    panel = Path(data["configPath"]) / "SampleTask.json"
+    panel.write_text("{broken fixture", encoding="utf-8")
+    response = await client.post(f"{url}/configs/list", headers=headers)
+    assert response.status_code == 200, response.text
+    row = next(
+        x for x in response.json()["files"] if x["filename"] == "SampleTask.json"
+    )
+    assert row["parseError"] and not row["editable"], row
+    response = await client.put(
+        f"{url}/configs",
+        headers=headers,
+        json={"configs": {"SampleTask.json": {"threshold": 20}}},
+    )
+    assert response.status_code == 422, response.text
+    assert panel.read_text(encoding="utf-8") == "{broken fixture"
+    assert original.read_text(encoding="utf-8") == '{"threshold":9}'
