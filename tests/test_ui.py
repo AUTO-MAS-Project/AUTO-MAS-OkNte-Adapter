@@ -23,6 +23,7 @@ from app.plugin.runtime.metadata import parse_to_plugin_record
 from app.plugin.types import PluginState
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from packaging.requirements import Requirement
 
 NAME = "oknte_adapter"
 MODULE = "auto_mas_oknte_adapter"
@@ -467,6 +468,14 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             source="installed",
         )
         assert record is not None and record.info.plugin_name == NAME
+        core_requirements = [
+            requirement
+            for item in record.info.requires_dist
+            if (requirement := Requirement(item)).name == "auto-mas-core"
+        ]
+        assert len(core_requirements) == 1
+        assert not core_requirements[0].specifier.contains("5.10.0b1")
+        assert core_requirements[0].specifier.contains("5.10.0b2")
         required = {
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.html" for page in PAGES),

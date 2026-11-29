@@ -1,6 +1,6 @@
 """Public OK-NTE plugin registration and compatibility API."""
 
-from app.models.config.script import OkwwConfig
+from app.models.config.script import GeneralConfig
 from auto_mas_core import (
     AutoProxyWorker,
     ScriptConfigWorker,
@@ -37,7 +37,8 @@ def test_oknte_script_type_declaration():
     for elevated in (False, True):
         assert decl.desktop_session_check(OkNteConfig(), elevated) is None
         assert (
-            decl.desktop_session_check(OkwwConfig(), elevated) == "unsupported_config"
+            decl.desktop_session_check(GeneralConfig(), elevated)
+            == "unsupported_config"
         )
     assert issubclass(AutoProxyTask, AutoProxyWorker)
     assert issubclass(ScriptConfigTask, ScriptConfigWorker)
