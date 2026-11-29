@@ -37,7 +37,8 @@ async function loadOverview(refresh = false) {
   const next = await panel.editor<Overview>('GET')
   overview.value = next
   if (!slot.value) {
-    const requestedDay = panel.requestedPlanDay.value
+    const raw = panel.requestedPlanDay.value?.trim()
+    const requestedDay = raw && /^\d+$/.test(raw) ? `Day${Number(raw)}` : raw
     await loadSlot(requestedDay && next.slots.includes(requestedDay) ? requestedDay : next.currentSlot)
   } else {
     const selected = next.slots.includes(slot.value.day) ? slot.value.day : next.currentSlot

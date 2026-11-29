@@ -110,28 +110,24 @@ async def test_plan_normalizes_legacy_days_container_with_explicit_override():
     assert plan.ALL.Key.Configs == {"DailyRoutineTask.json": {"C": 3}}
 
 
-def test_desktop_actions_import_and_maintenance_mapping(monkeypatch):
-    from auto_mas_core.host.task_desktop_session_worker import (
-        MAINTENANCE_RETURN_CODE,
-        GameMaintenanceDetected,
-    )
-
+def test_desktop_actions_import_and_dispatch(monkeypatch):
     from auto_mas_oknte_adapter import desktop_actions
     from auto_mas_oknte_adapter.tools import launcher_start
 
     assert desktop_actions.PLUGIN_PATH
 
-    def raise_maint(*args, **kwargs):
-        raise GameMaintenanceDetected("服务器维护中")
-
-    monkeypatch.setattr(launcher_start, "start_game_via_launcher", raise_maint)
-    code, text = desktop_actions.run_action(
+    monkeypatch.setattr(launcher_start, "start_game_via_launcher", lambda **_: True)
+    assert desktop_actions.run_action(
         "oknte_start_game", {"launcher_path": "fake.exe"}
-    )
-    assert code == MAINTENANCE_RETURN_CODE
-    assert text == "服务器维护中"
+    ) == (0, None)
+
+    monkeypatch.setattr(launcher_start, "start_game_via_launcher", lambda **_: False)
+    assert desktop_actions.run_action(
+        "oknte_start_game", {"launcher_path": "fake.exe"}
+    ) == (1, None)
 
     monkeypatch.setattr(launcher_start, "detect_game_maintenance_text", lambda: "维护通知")
-    code, text = desktop_actions.run_action("oknte_detect_maintenance", {})
-    assert code == 0
-    assert text == "维护通知"
+    assert desktop_actions.run_action("oknte_detect_maintenance", {}) == (0, "维护通知")
+
+    with pytest.raises(RuntimeError):
+        desktop_actions.run_action("oknte_unknown_action", {})
