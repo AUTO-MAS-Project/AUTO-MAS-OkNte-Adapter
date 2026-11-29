@@ -19,7 +19,7 @@ from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
-from app.plugin.runtime.metadata import parse_to_plugin_record
+from app.plugin.runtime.metadata import parse_to_plugin_meta, parse_to_plugin_record
 from app.plugin.types import PluginState
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -462,8 +462,14 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
         metadata = next(
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
         )
+        metadata_msg = message_from_bytes(archive.read(metadata))
+        market_meta = parse_to_plugin_meta(metadata_msg)
+        assert market_meta is not None
+        assert set(market_meta.info.display_name_i18n) == {"zh_CN", "en", "ja"}
+        assert set(market_meta.info.description_i18n) == {"zh_CN", "en", "ja"}
+        assert set(market_meta.info.tags_i18n) == {"zh_CN", "en", "ja"}
         record = parse_to_plugin_record(
-            message_from_bytes(archive.read(metadata)),
+            metadata_msg,
             import_name=MODULE,
             source="installed",
         )

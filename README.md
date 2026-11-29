@@ -1,3 +1,11 @@
+<!-- auto-mas:i18n
+{
+  "display_name_i18n": {"zh_CN":"ok-nte 专项","en":"ok-nte adapter","ja":"ok-nte アダプター"},
+  "description_i18n": {"zh_CN":"在 AUTO-MAS 中管理 ok-nte 托管与账号。","en":"Manage ok-nte instances and accounts in AUTO-MAS.","ja":"AUTO-MAS で ok-nte の実行設定とアカウントを管理します。"},
+  "tags_i18n": {"zh_CN":["异环","脚本适配"],"en":["Neverness to Everness","Script adapter"],"ja":["Neverness to Everness","スクリプト"]}
+}
+-->
+
 # AUTO-MAS OK-NTE Adapter
 
 AUTO-MAS 的 OK-NTE（《异环》/ ok-script）专项适配插件（`oknte_adapter`）。

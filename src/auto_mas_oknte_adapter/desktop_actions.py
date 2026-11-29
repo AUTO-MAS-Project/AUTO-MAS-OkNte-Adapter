@@ -28,11 +28,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from auto_mas_core.host.task_desktop_session_worker import (
-    MAINTENANCE_RETURN_CODE,
-    GameMaintenanceDetected,
-)
-
 PLUGIN_PATH = str(Path(__file__).resolve().parents[1])
 
 
@@ -63,10 +58,7 @@ def run_action(
     else:
         raise RuntimeError(f"未实现的 OK-NTE 分身动作: {action}")
 
-    try:
-        return int(not operation(**arguments, on_log=on_log)), None
-    except GameMaintenanceDetected as error:
-        return MAINTENANCE_RETURN_CODE, error.text
+    return int(not operation(**arguments, on_log=on_log)), None
 
 
 __all__ = ["PLUGIN_PATH", "run_action"]
