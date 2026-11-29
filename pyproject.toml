@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "AUTO-MAS Team" }]
 keywords = ["auto-mas-plugin", "auto-mas-id:oknte_adapter"]
 dependencies = [
-    "auto-mas-core>=5.10.0b1,<6",
+    "auto-mas-core>=5.10.0b2,<6",
 ]
 
 [project.urls]
