@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "reports": [
+    {
+      "configType": "OkNteConfig",
+      "archivePrefix": "oknte",
+      "installationPathField": "RootPath",
+      "diagnosticDirectories": [
+        "oknte-account-switch",
+        "oknte-launcher-start"
+      ],
+      "conditionalInstallationFile": {
+        "directMarkers": [
+          "ok-nte.exe",
+          "_internal"
+        ],
+        "nestedRoot": "data/apps/ok-nte/working",
+        "file": "logs/ok-script.log"
+      },
+      "installationConfigurationFiles": [
+        "data/apps/ok-nte/app.json"
+      ],
+      "displayName": "OK-NTE"
+    }
+  ]
+}

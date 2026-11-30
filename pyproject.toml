@@ -27,7 +27,7 @@ Repository = "https://github.com/AUTO-MAS-Project/AUTO-MAS-OkNte-Adapter"
 where = ["src"]
 
 [tool.setuptools.package-data]
-auto_mas_oknte_adapter = ["py.typed", "ui/*", "ui/**/*", "i18n/*.json"]
+auto_mas_oknte_adapter = ["py.typed", "ui/*", "ui/**/*", "i18n/*.json", "issue-report.json"]
 
 [tool.auto-mas]
 bundled = true
