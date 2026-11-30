@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Provide the OK-NTE icon in the plugin marketplace.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added
