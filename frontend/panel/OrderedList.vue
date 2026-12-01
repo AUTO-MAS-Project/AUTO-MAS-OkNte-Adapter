@@ -1,17 +1,28 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { input, selection, type Panel } from './bridge'
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  DeleteOutlined,
+  PlusOutlined,
+} from '@ant-design/icons-vue'
+import type { Panel } from './bridge'
 import type { JsonValue } from './configTypes'
 
-const props = defineProps<{
-  value?: JsonValue
-  options?: JsonValue[] | null
-  allowDuplication?: boolean
-  label: (value: JsonValue) => string
-  t: Panel['t']
-}>()
+const props = withDefaults(
+  defineProps<{
+    value?: JsonValue
+    options?: JsonValue[] | null
+    allowDuplication?: boolean
+    label: (value: JsonValue) => string
+    t: Panel['t']
+    disabled?: boolean
+  }>(),
+  { disabled: false }
+)
 const emit = defineEmits<{ change: [value: JsonValue] }>()
-const items = computed(() => Array.isArray(props.value) ? props.value : [])
+
+const items = computed(() => (Array.isArray(props.value) ? props.value : []))
 const entryType = computed(() => {
   if (items.value.length && items.value.every(item => typeof item === 'number')) return 'number'
   if (items.value.length && items.value.every(item => typeof item === 'boolean')) return 'boolean'
@@ -21,8 +32,13 @@ const newEntry = ref('')
 const error = ref('')
 const serialize = (value: JsonValue) => JSON.stringify(value)
 const options = computed(() => props.options ?? [])
-const canAdd = computed(() => newEntry.value.trim() !== '' &&
-  (entryType.value !== 'number' || options.value.length || Number.isFinite(Number(newEntry.value))))
+const canAdd = computed(
+  () =>
+    newEntry.value.trim() !== '' &&
+    (entryType.value !== 'number' ||
+      options.value.length > 0 ||
+      Number.isFinite(Number(newEntry.value)))
+)
 const contains = (value: JsonValue, except = -1) =>
   items.value.some((item, index) => index !== except && serialize(item) === serialize(value))
 
@@ -39,19 +55,26 @@ function update(value: JsonValue, index = -1) {
   return true
 }
 
-function changeInput(event: Event, index: number) {
-  const field = input(event)
-  const value = entryType.value === 'number' ? field.valueAsNumber : field.value
-  if ((typeof value === 'number' && !Number.isFinite(value)) || !update(value, index)) {
-    field.value = String(items.value[index])
+function updateText(event: Event, index: number) {
+  const inputEl = event.target as HTMLInputElement
+  if (!update(inputEl.value, index)) {
+    inputEl.value = String(items.value[index])
   }
+}
+
+function updateNumber(val: number | string | null, index: number) {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return
+  update(val, index)
 }
 
 function add() {
   if (!canAdd.value) return
-  const value = options.value.length || entryType.value === 'boolean'
-    ? JSON.parse(newEntry.value)
-    : entryType.value === 'number' ? Number(newEntry.value) : newEntry.value
+  const value: JsonValue =
+    options.value.length || entryType.value === 'boolean'
+      ? (JSON.parse(newEntry.value) as JsonValue)
+      : entryType.value === 'number'
+        ? Number(newEntry.value)
+        : newEntry.value
   if (update(value)) newEntry.value = ''
 }
 
@@ -65,39 +88,153 @@ function reorder(index: number, destination?: number) {
 </script>
 
 <template>
-  <div class="stack">
-    <ol v-if="items.length" class="list">
-      <li v-for="(item, index) in items" :key="index">
-        <div class="inline">
-          <select v-if="options.length" :value="serialize(item)" :aria-label="t('fields.entry', { number: index + 1 })"
-            @change="update(JSON.parse(selection($event).value), index)">
-            <option v-if="!options.some(option => serialize(option) === serialize(item))" :value="serialize(item)">
-              {{ label(item) }}
-            </option>
-            <option v-for="option in options" :key="serialize(option)" :value="serialize(option)"
-              :disabled="allowDuplication === false && contains(option, index)">{{ label(option) }}</option>
-          </select>
-          <input v-else-if="entryType === 'boolean'" type="checkbox" :checked="item === true"
+  <div class="oknte-stack">
+    <div v-if="items.length" class="oknte-ordered-list">
+      <div v-for="(item, index) in items" :key="index" class="oknte-ordered-row">
+        <span class="oknte-list-index">{{ index + 1 }}</span>
+
+        <a-select
+          v-if="options.length"
+          size="large"
+          :value="serialize(item)"
+          :disabled="disabled"
+          :aria-label="t('fields.entry', { number: index + 1 })"
+          class="oknte-list-control"
+          @change="(val: unknown) => update(JSON.parse(String(val)) as JsonValue, index)"
+        >
+          <a-select-option
+            v-if="!options.some(option => serialize(option) === serialize(item))"
+            :value="serialize(item)"
+          >
+            {{ label(item) }}
+          </a-select-option>
+          <a-select-option
+            v-for="option in options"
+            :key="serialize(option)"
+            :value="serialize(option)"
+            :disabled="allowDuplication === false && contains(option, index)"
+          >
+            {{ label(option) }}
+          </a-select-option>
+        </a-select>
+
+        <div v-else-if="entryType === 'boolean'" class="oknte-list-control">
+          <a-switch
+            :checked="item === true"
+            :disabled="disabled"
             :aria-label="t('fields.entry', { number: index + 1 })"
-            @change="input($event).checked = update(input($event).checked, index) ? input($event).checked : item === true" />
-          <input v-else :type="entryType" step="any" :value="String(item)"
-            :aria-label="t('fields.entry', { number: index + 1 })" @change="changeInput($event, index)" />
-          <button type="button" :disabled="index === 0" @click="reorder(index, index - 1)">{{ t('fields.up') }}</button>
-          <button type="button" :disabled="index === items.length - 1" @click="reorder(index, index + 1)">{{ t('fields.down') }}</button>
-          <button type="button" @click="reorder(index)">{{ t('fields.remove') }}</button>
+            @change="(checked: boolean | string | number) => update(Boolean(checked), index)"
+          />
         </div>
-      </li>
-    </ol>
-    <div class="inline">
-      <select v-if="options.length || entryType === 'boolean'" v-model="newEntry" :aria-label="t('fields.newEntry')">
-        <option value="" disabled>{{ t('fields.choose') }}</option>
-        <option v-for="option in options.length ? options : [true, false]" :key="serialize(option)" :value="serialize(option)"
-          :disabled="allowDuplication === false && contains(option)">{{ label(option) }}</option>
-      </select>
-      <input v-else :value="newEntry" :type="entryType" step="any"
-        :aria-label="t('fields.newEntry')" @input="newEntry = input($event).value" />
-      <button type="button" :disabled="!canAdd" @click="add">{{ t('fields.add') }}</button>
+
+        <a-input-number
+          v-else-if="entryType === 'number'"
+          size="large"
+          :value="typeof item === 'number' ? item : null"
+          :disabled="disabled"
+          :aria-label="t('fields.entry', { number: index + 1 })"
+          class="oknte-list-control"
+          @change="(val: number | string | null) => updateNumber(val, index)"
+        />
+
+        <a-input
+          v-else
+          size="large"
+          :value="String(item)"
+          :disabled="disabled"
+          :aria-label="t('fields.entry', { number: index + 1 })"
+          class="oknte-list-control"
+          @blur="updateText($event, index)"
+          @press-enter="updateText($event, index)"
+        />
+
+        <a-space :size="4">
+          <a-button
+            size="small"
+            :disabled="disabled || index === 0"
+            :title="t('fields.up')"
+            :aria-label="t('fields.up')"
+            @click="reorder(index, index - 1)"
+          >
+            <template #icon><ArrowUpOutlined /></template>
+          </a-button>
+          <a-button
+            size="small"
+            :disabled="disabled || index === items.length - 1"
+            :title="t('fields.down')"
+            :aria-label="t('fields.down')"
+            @click="reorder(index, index + 1)"
+          >
+            <template #icon><ArrowDownOutlined /></template>
+          </a-button>
+          <a-button
+            size="small"
+            danger
+            :disabled="disabled"
+            :title="t('fields.remove')"
+            :aria-label="t('fields.remove')"
+            @click="reorder(index)"
+          >
+            <template #icon><DeleteOutlined /></template>
+          </a-button>
+        </a-space>
+      </div>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
+
+    <div class="oknte-ordered-add">
+      <a-select
+        v-if="options.length || entryType === 'boolean'"
+        size="large"
+        :value="newEntry || undefined"
+        :placeholder="t('fields.choose')"
+        :disabled="disabled"
+        :aria-label="t('fields.newEntry')"
+        class="oknte-list-control"
+        @change="(val: unknown) => { newEntry = String(val ?? '') }"
+      >
+        <a-select-option
+          v-for="option in options.length ? options : [true, false]"
+          :key="serialize(option)"
+          :value="serialize(option)"
+          :disabled="allowDuplication === false && contains(option)"
+        >
+          {{ label(option) }}
+        </a-select-option>
+      </a-select>
+
+      <a-input-number
+        v-else-if="entryType === 'number'"
+        size="large"
+        :value="newEntry === '' ? null : Number(newEntry)"
+        :placeholder="t('fields.newEntry')"
+        :disabled="disabled"
+        :aria-label="t('fields.newEntry')"
+        class="oknte-list-control"
+        @update:value="
+          (val: number | string | null) => {
+            newEntry = val === null || val === undefined ? '' : String(val)
+          }
+        "
+        @press-enter="add"
+      />
+
+      <a-input
+        v-else
+        v-model:value="newEntry"
+        size="large"
+        :placeholder="t('fields.newEntry')"
+        :disabled="disabled"
+        :aria-label="t('fields.newEntry')"
+        class="oknte-list-control"
+        @press-enter="add"
+      />
+
+      <a-button size="large" :disabled="disabled || !canAdd" @click="add">
+        <template #icon><PlusOutlined /></template>
+        {{ t('fields.add') }}
+      </a-button>
+    </div>
+
+    <a-alert v-if="error" type="error" show-icon :message="error" />
   </div>
 </template>

@@ -2,7 +2,6 @@
 
 import json
 from email import message_from_bytes
-from html.parser import HTMLParser
 from pathlib import Path
 from shutil import copy2, copytree
 from uuid import uuid4
@@ -10,7 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 from app.api import plugin_router
-from app.api._config_editors import config_detail_ui
+from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
@@ -31,39 +30,19 @@ SOURCE = Path(__file__).resolve().parents[1]
 PACKAGE = SOURCE / "src" / MODULE
 PAGES = {"script", "user", "plan"}
 LOCALES = ("zh-CN", "en-US", "ja-JP")
-ASSETS = {
-    "script-src": ["_host/panel-sdk.js", "assets/main.js"],
-    "style-src": ["_host/panel-base.css", "assets/main.css"],
-}
-
-
-class PanelAssets(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.files = {"script-src": [], "style-src": []}
-        self.page = None
-
-    def handle_starttag(self, tag, attrs):
-        fields = dict(attrs)
-        assert tag != "style"
-        assert not any(name == "style" or name.startswith("on") for name in fields)
-        if tag == "div" and fields.get("id") == "app":
-            self.page = fields.get("data-page")
-        if tag == "script":
-            assert fields.get("type") != "module" and "crossorigin" not in fields
-            assert fields["src"].startswith("./")
-            if fields["src"] != "./_host/panel-sdk.js":
-                assert "defer" in fields
-            self.files["script-src"].append(fields["src"][2:])
-        if tag == "link" and fields.get("rel") == "stylesheet":
-            assert fields["href"].startswith("./")
-            self.files["style-src"].append(fields["href"][2:])
 
 
 def frontend_mount():
     manifest = json.loads((PACKAGE / "ui/manifest.json").read_text(encoding="utf-8"))
     assert manifest["pages"] == {
-        page: {"web": {"entry": f"{page}.html", "panelApi": 1}} for page in PAGES
+        page: {
+            "web": {
+                "entry": f"{page}.js",
+                "panelApi": 2,
+                "styles": [f"{page}.css"],
+            }
+        }
+        for page in PAGES
     }
     assert manifest["bindings"] == [
         {"surface": "plan", "planType": "OkNtePlanConfig", "page": "plan"}
@@ -91,7 +70,7 @@ async def register_enabled_plugin(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_built_panels_served_under_host_csp(monkeypatch, tmp_path):
+async def test_built_panels_served_for_native_mount(monkeypatch):
     frontend = frontend_mount()
     await register_enabled_plugin(monkeypatch)
     app = FastAPI()
@@ -105,29 +84,22 @@ async def test_built_panels_served_under_host_csp(monkeypatch, tmp_path):
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         for page in sorted(PAGES):
-            response = await client.get(f"{root}/{page}.html")
-            assert response.status_code == 200
-            policy = dict(
-                directive.split(" ", 1)
-                for directive in response.headers["Content-Security-Policy"].split("; ")
-            )
-            assert policy["default-src"] == "'none'"
-            assert policy["sandbox"] == "allow-scripts allow-forms"
-            parser = PanelAssets()
-            parser.feed(response.text)
-            assert parser.page == page
-            assert parser.files == ASSETS
-            for directive, mime in (
-                ("script-src", "text/javascript"),
-                ("style-src", "text/css"),
-            ):
-                assert "'unsafe-inline'" not in policy[directive].split()
-                for path in parser.files[directive]:
-                    url = f"http://test{root}/{path}"
-                    assert url in policy[directive].split()
-                    asset = await client.get(url)
-                    assert asset.status_code == 200
-                    assert asset.headers["Content-Type"].startswith(mime)
+            page_info = frontend.pages[page]["web"]
+            assert page_info.panelApi == 2
+            assert page_info.entry == f"{page}.js"
+            assert page_info.styles == [f"{page}.css"]
+
+            js_resp = await client.get(f"{root}/{page}.js")
+            assert js_resp.status_code == 200
+            assert js_resp.headers["Content-Type"].startswith("text/javascript")
+            assert js_resp.headers["X-Content-Type-Options"] == "nosniff"
+            assert "__AUTO_MAS_PLUGIN_MODULE__" in js_resp.text
+            assert "__AUTO_MAS_HOST__" in js_resp.text
+
+            css_resp = await client.get(f"{root}/{page}.css")
+            assert css_resp.status_code == 200
+            assert css_resp.headers["Content-Type"].startswith("text/css")
+            assert css_resp.headers["X-Content-Type-Options"] == "nosniff"
 
 
 @pytest.mark.asyncio
@@ -205,13 +177,10 @@ async def editor(monkeypatch, isolated_host):
 @pytest.mark.asyncio
 async def test_three_editor_blocks_and_restore_targets(editor):
     _, frontend, script, user, plan = editor
-    _, script_docs = await Config.get_script(str(script.uid))
-    _, user_docs = await Config.get_user(str(script.uid), str(user.uid))
-    _, plan_docs = await Config.get_plan(str(plan.uid))
     script_mount = frontend.surface_mount(name=NAME, page="script")
     user_mount = frontend.surface_mount(name=NAME, page="user")
     plan_mount = frontend.surface_mount(name=NAME, page="plan")
-    assert config_detail_ui(script, script_docs).blocks == [
+    assert config_editor_context(script).blocks == [
         PluginBlockOut(
             pageId="script",
             fallbackGroups=["Info", "Game", "Run", "Script"],
@@ -220,7 +189,7 @@ async def test_three_editor_blocks_and_restore_targets(editor):
         HostBlockOut(name="game_binding"),
         HostBlockOut(name="native_session"),
     ]
-    user_ui = config_detail_ui(user, user_docs)
+    user_ui = config_editor_context(user)
     assert user_ui.blocks == [
         HostBlockOut(name="config_restore"),
         HostBlockOut(name="native_session"),
@@ -230,7 +199,7 @@ async def test_three_editor_blocks_and_restore_targets(editor):
         HostBlockOut(name="webhooks"),
     ]
     assert user_ui.nativeSession == "config"
-    plan_ui = config_detail_ui(plan, plan_docs)
+    plan_ui = config_editor_context(plan)
     assert plan_ui.frontendSurfaces["plan"] == plan_mount
     assert plan_ui.blocks == [
         DeclarativeBlockOut(groups=["Info"]),
@@ -480,15 +449,12 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert not core_requirements[0].specifier.contains("5.10.0b1")
+        assert core_requirements[0].specifier.contains("5.10.0b1")
         assert core_requirements[0].specifier.contains("5.10.0b2")
         required = {
             f"{MODULE}/ui/manifest.json",
-            *(f"{MODULE}/ui/{page}.html" for page in PAGES),
-            *(
-                f"{MODULE}/ui/{asset}"
-                for asset in ("assets/main.js", "assets/main.css")
-            ),
+            *(f"{MODULE}/ui/{page}.js" for page in PAGES),
+            *(f"{MODULE}/ui/{page}.css" for page in PAGES),
             *(f"{MODULE}/i18n/{locale}.json" for locale in LOCALES),
         }
         assets = {

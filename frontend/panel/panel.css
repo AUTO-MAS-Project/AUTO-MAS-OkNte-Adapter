@@ -1,59 +1,216 @@
-.stack, .config-fields {
-  display: grid;
+.oknte-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.oknte-panel .ant-form-item {
+  margin-bottom: 16px;
+}
+
+/* 对齐 v5.10.0-beta.1：避免 SectionCard 默认 12px 压扁 large 控件与多选标签 */
+.oknte-panel :is(.ant-select-lg, .ant-input-lg, .ant-input-number-lg, .ant-btn-lg) {
+  font-size: 14px;
+}
+
+.oknte-panel .ant-input-number-lg {
+  border-radius: 8px;
+}
+
+.oknte-form-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.oknte-field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary);
+}
+
+/* v5.10.0-beta.1 路径统一边框拼接控件 */
+.oknte-path-group {
+  display: flex !important;
+  width: 100%;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.oknte-path-group .ant-input,
+.oknte-path-group .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.oknte-path-btn {
+  flex: 0 0 auto;
+  border: none !important;
+  border-left: 1px solid var(--ant-color-border-secondary) !important;
+  border-radius: 0 !important;
+  background: var(--ant-color-primary-bg) !important;
+  color: var(--ant-color-primary) !important;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.oknte-path-btn:disabled,
+.oknte-path-btn.ant-btn-disabled {
+  background: var(--ant-color-fill-tertiary) !important;
+  color: var(--ant-color-text-disabled) !important;
+  cursor: not-allowed;
+}
+
+.oknte-switch-grid {
+  margin-bottom: 16px;
+}
+
+.oknte-derived-paths {
+  margin-top: 4px;
+}
+
+.oknte-derived-value {
+  overflow-wrap: anywhere;
+  color: var(--ant-color-text-secondary);
+}
+
+.oknte-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.oknte-code-block {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ant-color-text);
+}
+
+.oknte-meta-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.oknte-stack {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
 
-.actions, .inline, .panel-nav {
+.oknte-group-tabs {
+  margin-bottom: 4px;
+}
+
+.oknte-group-tabs .ant-tabs-nav {
+  margin-bottom: 8px;
+}
+
+.oknte-file-nav {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
 }
 
-h2, h3, p, pre, ul, ol, dl { margin: 0; }
-h2 { font-size: 16px; }
-h3 { font-size: 14px; }
-summary, button:enabled { cursor: pointer; }
-
-fieldset, .section {
-  min-width: 0;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--mas-border);
-  border-radius: var(--mas-radius);
-}
-
-button {
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--mas-border);
-  border-radius: var(--mas-radius);
-  background: var(--mas-bg-elevated);
-  color: inherit;
-  font: inherit;
-}
-
-button[aria-pressed="true"], button[aria-current="date"] { border-color: currentColor; }
-button[aria-pressed="true"] { font-weight: 700; }
-button:disabled { opacity: .55; }
-label:not(.inline) { display: grid; gap: 4px; }
-input:not([type="checkbox"]), select, textarea { min-width: 0; max-width: 100%; }
-textarea { resize: vertical; }
-pre, dd, .notice { overflow-wrap: anywhere; }
-dd { margin-inline-start: 16px; }
-pre { white-space: pre-wrap; }
-.notice { padding-inline-start: 8px; border-inline-start: 3px solid var(--mas-border); }
-[role="alert"] { font-weight: 600; }
-.list { padding-inline-start: 24px; }
-.list li + li { margin-block-start: 8px; }
-.list .inline > :first-child { flex: 1 1 12rem; }
-.config-fields .config-fields { padding-inline-start: 12px; border-inline-start: 1px solid var(--mas-border); }
-.field-hint { font-size: 12px; }
-.output { min-height: 1.5em; }
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+.oknte-fields-list {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
-details[open] > summary { margin-block-end: 12px; }
+
+.oknte-field-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.oknte-field-entry .ant-form-item {
+  margin-bottom: 4px;
+}
+
+.oknte-inherit-btn {
+  align-self: flex-start;
+  padding-inline: 0;
+}
+
+.oknte-ordered-list,
+.oknte-routine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.oknte-ordered-row,
+.oknte-routine-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.oknte-routine-row {
+  justify-content: space-between;
+  padding: 8px 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.oknte-ordered-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.oknte-list-index {
+  flex: 0 0 24px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.oknte-list-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.oknte-json-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.oknte-plan-hint {
+  margin-bottom: 12px;
+}
+
+.oknte-slot-current {
+  border-color: var(--ant-color-primary);
+}
+
+.oknte-alert-list {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
