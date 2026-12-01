@@ -1,22 +1,38 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { input, type Panel } from './bridge'
-import { isPlainJsonObject, type ConfigField, type JsonValue, type RoutineItemValue } from './configTypes'
+import { ArrowDownOutlined, ArrowUpOutlined } from '@ant-design/icons-vue'
+import { NoData } from '@auto-mas/ui'
+import type { Panel } from './bridge'
+import {
+  isPlainJsonObject,
+  type ConfigField,
+  type JsonValue,
+  type RoutineItemValue,
+} from './configTypes'
 
-const props = defineProps<{
-  field: ConfigField
-  value?: JsonValue
-  labels: Record<string, string>
-  t: Panel['t']
-}>()
+const props = withDefaults(
+  defineProps<{
+    field: ConfigField
+    value?: JsonValue
+    labels: Record<string, string>
+    t: Panel['t']
+    disabled?: boolean
+  }>(),
+  { disabled: false }
+)
 const emit = defineEmits<{ change: [value: JsonValue] }>()
-const definitions = computed(() => new Map(props.field.itemDefinitions?.map(item => [item.id, item])))
+
+const definitions = computed(
+  () => new Map(props.field.itemDefinitions?.map(item => [item.id, item]))
+)
 const items = computed(() => {
-  const current: RoutineItemValue[] = Array.isArray(props.value) ? props.value.flatMap(item =>
-    isPlainJsonObject(item) && typeof item.id === 'string'
-      ? [{ ...item, id: item.id, enabled: item.enabled === true }]
-      : [],
-  ) : []
+  const current: RoutineItemValue[] = Array.isArray(props.value)
+    ? props.value.flatMap(item =>
+        isPlainJsonObject(item) && typeof item.id === 'string'
+          ? [{ ...item, id: item.id, enabled: item.enabled === true }]
+          : []
+      )
+    : []
   const known = new Set(current.map(item => item.id))
   for (const item of definitions.value.values()) {
     if (!known.has(item.id)) current.push({ id: item.id, enabled: Boolean(item.defaultEnabled) })
@@ -33,13 +49,16 @@ const items = computed(() => {
 
 function toggle(index: number, enabled: boolean) {
   const group = definitions.value.get(items.value[index].id)?.exclusiveGroup
-  emit('change', items.value.map((item, i) => {
-    if (i === index) return { ...item, enabled }
-    if (enabled && group && definitions.value.get(item.id)?.exclusiveGroup === group) {
-      return { ...item, enabled: false }
-    }
-    return item
-  }))
+  emit(
+    'change',
+    items.value.map((item, i) => {
+      if (i === index) return { ...item, enabled }
+      if (enabled && group && definitions.value.get(item.id)?.exclusiveGroup === group) {
+        return { ...item, enabled: false }
+      }
+      return item
+    })
+  )
 }
 
 function move(index: number, offset: number) {
@@ -51,17 +70,36 @@ function move(index: number, offset: number) {
 </script>
 
 <template>
-  <ol v-if="items.length" class="list">
-    <li v-for="(item, index) in items" :key="index">
-      <div class="inline">
-        <label class="inline">
-          <input type="checkbox" :checked="item.enabled" @change="toggle(index, input($event).checked)" />
-          {{ definitions.get(item.id)?.label || labels[item.id] || item.id }}
-        </label>
-        <button type="button" :disabled="index === 0" @click="move(index, -1)">{{ t('fields.up') }}</button>
-        <button type="button" :disabled="index === items.length - 1" @click="move(index, 1)">{{ t('fields.down') }}</button>
-      </div>
-    </li>
-  </ol>
-  <p v-else class="field-hint">{{ t('fields.empty') }}</p>
+  <div v-if="items.length" class="oknte-routine-list">
+    <div v-for="(item, index) in items" :key="item.id" class="oknte-routine-row">
+      <a-checkbox
+        :checked="item.enabled"
+        :disabled="disabled"
+        @change="(e: { target: { checked: boolean } }) => toggle(index, e.target.checked)"
+      >
+        {{ definitions.get(item.id)?.label || labels[item.id] || item.id }}
+      </a-checkbox>
+      <a-space :size="4">
+        <a-button
+          size="small"
+          :disabled="disabled || index === 0"
+          :title="t('fields.up')"
+          :aria-label="t('fields.up')"
+          @click="move(index, -1)"
+        >
+          <template #icon><ArrowUpOutlined /></template>
+        </a-button>
+        <a-button
+          size="small"
+          :disabled="disabled || index === items.length - 1"
+          :title="t('fields.down')"
+          :aria-label="t('fields.down')"
+          @click="move(index, 1)"
+        >
+          <template #icon><ArrowDownOutlined /></template>
+        </a-button>
+      </a-space>
+    </div>
+  </div>
+  <NoData v-else :description="t('fields.empty')" />
 </template>

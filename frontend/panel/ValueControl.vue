@@ -1,24 +1,35 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
-import { input, selection, type Panel } from './bridge'
+import { computed, ref, watch } from 'vue'
+import { FolderOpenOutlined } from '@ant-design/icons-vue'
+import { SwitchTile } from '@auto-mas/ui'
+import type { Panel } from './bridge'
 import type { ConfigField, JsonValue } from './configTypes'
 import OrderedList from './OrderedList.vue'
 import RoutineItems from './RoutineItems.vue'
 
-const props = defineProps<{
-  field: ConfigField
-  value?: JsonValue
-  invalid?: string
-  panel: Panel
-  labels: Record<string, string>
-}>()
+const props = withDefaults(
+  defineProps<{
+    field: ConfigField
+    value?: JsonValue
+    invalid?: string
+    panel: Panel
+    labels: Record<string, string>
+    disabled?: boolean
+  }>(),
+  { disabled: false }
+)
 const emit = defineEmits<{ change: [value: JsonValue]; invalid: [text?: string] }>()
-const id = useId()
+
 const t = props.panel.t
 const list = computed(() => props.field.type === 'list' || props.field.type === 'string_list')
-const multiple = computed(() => props.field.type === 'multi_select' ||
-  (list.value && props.field.listMode === 'multiple' && props.field.allowDuplication !== true &&
-    Boolean(props.field.options?.length)))
+const multiple = computed(
+  () =>
+    props.field.type === 'multi_select' ||
+    (list.value &&
+      props.field.listMode === 'multiple' &&
+      props.field.allowDuplication !== true &&
+      Boolean(props.field.options?.length))
+)
 const complexList = computed(() => {
   if (!list.value || !Array.isArray(props.value) || props.field.options?.length) return false
   const types = new Set(props.value.map(item => typeof item))
@@ -33,25 +44,42 @@ const rawOptions = computed(() => {
   }
   return [...byKey]
 })
-const selected = computed(() => Array.isArray(props.value) ? props.value.map(item => JSON.stringify(item)) : [])
-const label = (value: JsonValue) => props.labels[String(value)] ?? (value === null ? 'null' : String(value))
+const selected = computed(() =>
+  Array.isArray(props.value) ? props.value.map(item => JSON.stringify(item)) : []
+)
+const label = (value: JsonValue) =>
+  props.labels[String(value)] ?? (value === null ? 'null' : String(value))
 
-function numberChanged(event: Event) {
-  const field = input(event)
-  if (field.reportValidity() && Number.isFinite(field.valueAsNumber)) emit('change', field.valueAsNumber)
-  else field.value = String(props.value ?? '')
+const jsonDraft = ref('')
+watch(
+  [() => props.invalid, () => props.value],
+  ([invalidText, val]) => {
+    jsonDraft.value = invalidText ?? (val === undefined ? '' : JSON.stringify(val, null, 2))
+  },
+  { immediate: true }
+)
+
+function numberChanged(val: number | string | null) {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return
+  if (props.field.min !== null && val < props.field.min) return
+  if (props.field.max !== null && val > props.field.max) return
+  if (props.field.type === 'integer' && !Number.isInteger(val)) return
+  emit('change', val)
 }
 
-function jsonChanged(event: Event) {
-  const text = (event.target as HTMLTextAreaElement).value
+function commitJson() {
+  const text = jsonDraft.value
   try {
-    const value = JSON.parse(text)
-    if (list.value && !Array.isArray(value)) throw new TypeError('Expected an array')
-    if (Array.isArray(value) && props.field.allowDuplication === false &&
-      new Set(value.map(item => JSON.stringify(item))).size !== value.length) {
+    const parsed = JSON.parse(text) as JsonValue
+    if (list.value && !Array.isArray(parsed)) throw new TypeError('Expected an array')
+    if (
+      Array.isArray(parsed) &&
+      props.field.allowDuplication === false &&
+      new Set(parsed.map(item => JSON.stringify(item))).size !== parsed.length
+    ) {
       throw new TypeError('Expected unique list entries')
     }
-    emit('change', value)
+    emit('change', parsed)
     emit('invalid')
   } catch {
     emit('invalid', text)
@@ -63,53 +91,150 @@ async function pick() {
   const filters = spec?.filter?.split(';;').flatMap(group => {
     const match = /^\s*(.*?)\(([^)]+)\)\s*$/.exec(group)
     if (!match) return []
-    const extensions = match[2].trim().split(/\s+/).map(pattern =>
-      pattern === '*.*' ? '*' : pattern.replace(/^\*?\./, ''),
-    )
+    const extensions = match[2]
+      .trim()
+      .split(/\s+/)
+      .map(pattern => (pattern === '*.*' ? '*' : pattern.replace(/^\*?\./, '')))
     return [{ name: match[1].trim() || group, extensions }]
   })
   await props.panel.run(async () => {
-    const value = await props.panel.pickPath(spec?.selectorType ?? 'file', String(props.value ?? '') || undefined, filters?.length ? filters : undefined)
-    if (value) emit('change', value)
+    const picked = await props.panel.pickPath(
+      spec?.selectorType ?? 'file',
+      String(props.value ?? '') || undefined,
+      filters?.length ? filters : undefined
+    )
+    if (picked) emit('change', picked)
   })
 }
 </script>
 
 <template>
-  <div class="stack">
-    <label :for="id">{{ field.label || field.name }}</label>
-    <p v-if="field.description" class="field-hint">{{ field.description }}</p>
-    <RoutineItems v-if="field.type === 'routine_items'" :field="field" :value="value" :labels="labels"
-      :t="t" @change="emit('change', $event)" />
-    <select v-else-if="multiple" :id="id" multiple
-      @change="emit('change', Array.from(selection($event).selectedOptions, option => JSON.parse(option.value)))">
-      <option v-for="[key, option] in rawOptions" :key="key" :value="key" :selected="selected.includes(key)">{{ label(option) }}</option>
-    </select>
-    <OrderedList v-else-if="list && !complexList" :value="value" :options="field.options" :label="label"
-      :allow-duplication="field.allowDuplication" :t="t" @change="emit('change', $event)" />
-    <select v-else-if="field.type === 'select'" :id="id" :value="JSON.stringify(value) ?? ''"
-      @change="emit('change', JSON.parse(selection($event).value))">
-      <option value="" disabled>{{ t('fields.choose') }}</option>
-      <option v-for="[key, option] in rawOptions" :key="key" :value="key">{{ label(option) }}</option>
-    </select>
-    <input v-else-if="field.type === 'boolean'" :id="id" type="checkbox" :checked="value === true"
-      @change="emit('change', input($event).checked)" />
-    <input v-else-if="numeric" :id="id" type="number" required :value="value"
-      :min="field.min ?? undefined" :max="field.max ?? undefined"
-      :step="field.step ?? (field.type === 'integer' ? 1 : 'any')" @change="numberChanged" />
-    <textarea v-else-if="field.type === 'multiline' || field.type === 'textarea'" :id="id" rows="3"
-      :value="String(value ?? '')" @input="emit('change', input($event).value)" />
-    <div v-else-if="field.type === 'file'" class="inline">
-      <input :id="id" :value="String(value ?? '')" @input="emit('change', input($event).value)" />
-      <button type="button" @click="pick">{{ t('fields.choose') }}</button>
-    </div>
-    <input v-else-if="field.type === 'null'" :id="id" value="null" readonly />
-    <input v-else-if="field.type === 'text' || field.type === 'string'" :id="id" :value="String(value ?? '')"
-      @input="emit('change', input($event).value)" />
-    <template v-else>
-      <textarea :id="id" rows="4" :value="invalid ?? JSON.stringify(value, null, 2)"
-        :aria-invalid="invalid !== undefined" @change="jsonChanged" />
-      <p v-if="invalid !== undefined" role="alert">{{ t('fields.invalidJson') }}</p>
+  <SwitchTile
+    v-if="field.type === 'boolean'"
+    :title="field.label || field.name"
+    :description="field.description || undefined"
+    :checked="value === true"
+    :disabled="disabled"
+    @change="(checked: boolean) => emit('change', checked)"
+  />
+
+  <a-form-item
+    v-else
+    :validate-status="invalid !== undefined ? 'error' : undefined"
+    :help="invalid !== undefined ? t('fields.invalidJson') : undefined"
+    :extra="field.description || undefined"
+  >
+    <template #label>
+      <span class="oknte-form-label">{{ field.label || field.name }}</span>
     </template>
-  </div>
+
+    <RoutineItems
+      v-if="field.type === 'routine_items'"
+      :field="field"
+      :value="value"
+      :labels="labels"
+      :t="t"
+      :disabled="disabled"
+      @change="emit('change', $event)"
+    />
+
+    <a-select
+      v-else-if="multiple"
+      mode="multiple"
+      size="large"
+      :value="selected"
+      :disabled="disabled"
+      style="width: 100%"
+      @change="
+        (vals: unknown) =>
+          emit(
+            'change',
+            (Array.isArray(vals) ? vals : []).map(item => JSON.parse(String(item)) as JsonValue)
+          )
+      "
+    >
+      <a-select-option v-for="[key, option] in rawOptions" :key="key" :value="key">
+        {{ label(option) }}
+      </a-select-option>
+    </a-select>
+
+    <OrderedList
+      v-else-if="list && !complexList"
+      :value="value"
+      :options="field.options"
+      :label="label"
+      :allow-duplication="field.allowDuplication"
+      :t="t"
+      :disabled="disabled"
+      @change="emit('change', $event)"
+    />
+
+    <a-select
+      v-else-if="field.type === 'select'"
+      size="large"
+      :value="value !== undefined ? JSON.stringify(value) : undefined"
+      :placeholder="t('fields.choose')"
+      :disabled="disabled"
+      style="width: 100%"
+      @change="(val: unknown) => emit('change', JSON.parse(String(val)) as JsonValue)"
+    >
+      <a-select-option v-for="[key, option] in rawOptions" :key="key" :value="key">
+        {{ label(option) }}
+      </a-select-option>
+    </a-select>
+
+    <a-input-number
+      v-else-if="numeric"
+      size="large"
+      :value="typeof value === 'number' ? value : null"
+      :min="field.min ?? undefined"
+      :max="field.max ?? undefined"
+      :step="field.step ?? (field.type === 'integer' ? 1 : 0.1)"
+      :precision="field.type === 'integer' ? 0 : undefined"
+      :disabled="disabled"
+      style="width: 100%"
+      @change="numberChanged"
+    />
+
+    <a-textarea
+      v-else-if="field.type === 'multiline' || field.type === 'textarea'"
+      :rows="3"
+      :value="String(value ?? '')"
+      :disabled="disabled"
+      @update:value="(val: string) => emit('change', val)"
+    />
+
+    <a-input-group v-else-if="field.type === 'file'" compact class="oknte-path-group">
+      <a-input
+        size="large"
+        :value="String(value ?? '')"
+        :disabled="disabled"
+        @update:value="(val: string) => emit('change', val)"
+      />
+      <a-button size="large" class="oknte-path-btn" :disabled="disabled" @click="pick">
+        <template #icon><FolderOpenOutlined /></template>
+        {{ t('fields.choose') }}
+      </a-button>
+    </a-input-group>
+
+    <a-input v-else-if="field.type === 'null'" size="large" value="null" readonly :disabled="disabled" />
+
+    <a-input
+      v-else-if="field.type === 'text' || field.type === 'string'"
+      size="large"
+      :value="String(value ?? '')"
+      :disabled="disabled"
+      @update:value="(val: string) => emit('change', val)"
+    />
+
+    <a-textarea
+      v-else
+      v-model:value="jsonDraft"
+      :rows="4"
+      :disabled="disabled"
+      :status="invalid !== undefined ? 'error' : undefined"
+      class="oknte-json-textarea"
+      @blur="commitJson"
+    />
+  </a-form-item>
 </template>
