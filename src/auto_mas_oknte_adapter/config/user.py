@@ -28,12 +28,14 @@ from auto_mas_core.host.config import (
     DeclarativeBlock,
     HostBlock,
     PluginBlock,
+    UiVisibility,
     Virtual,
     collection,
     encrypted,
     legacy,
     ref,
     ui,
+    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.models_config_queue import Webhook
@@ -58,10 +60,14 @@ class OkNteUserConfig(UserEntry):
     """OK-NTE 账号配置（ok-script 线）"""
 
     related_config: ClassVar = {}
-    ui_native_session = "config"
+
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
+
     ui_blocks = (
         HostBlock("config_restore"),
-        HostBlock("native_session"),
+        DeclarativeBlock(("action",)),
         DeclarativeBlock(("Info",)),
         PluginBlock("user", fallback_groups=("Task",)),
         DeclarativeBlock(("Notify",)),

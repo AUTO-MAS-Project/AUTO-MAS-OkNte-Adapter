@@ -25,12 +25,14 @@ from auto_mas_core import DesktopSessionRunFields, ScriptEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
+    DeclarativeBlock,
     HostBlock,
     PluginBlock,
     UiVisibility,
     Virtual,
     collection,
     ui,
+    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.config_types import (
@@ -110,11 +112,15 @@ class OkNteConfig(ScriptEntry):
     """OK-NTE 配置（ok-script 线）"""
 
     related_config: ClassVar = {}
-    ui_native_session = "config"
+
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
+
     ui_blocks = (
         PluginBlock("script", fallback_groups=("Info", "Game", "Run", "Script")),
         HostBlock("game_binding"),
-        HostBlock("native_session"),
+        DeclarativeBlock(("action",)),
     )
 
     class GameFields(ConfigGroup):

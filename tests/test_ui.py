@@ -187,18 +187,21 @@ async def test_three_editor_blocks_and_restore_targets(editor):
             mount=script_mount,
         ),
         HostBlockOut(name="game_binding"),
-        HostBlockOut(name="native_session"),
+        DeclarativeBlockOut(groups=["action"]),
     ]
     user_ui = config_editor_context(user)
     assert user_ui.blocks == [
         HostBlockOut(name="config_restore"),
-        HostBlockOut(name="native_session"),
+        DeclarativeBlockOut(groups=["action"]),
         DeclarativeBlockOut(groups=["Info"]),
         PluginBlockOut(pageId="user", fallbackGroups=["Task"], mount=user_mount),
         DeclarativeBlockOut(groups=["Notify"]),
         HostBlockOut(name="webhooks"),
     ]
-    assert user_ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     plan_ui = config_editor_context(plan)
     assert plan_ui.frontendSurfaces["plan"] == plan_mount
     assert plan_ui.blocks == [
@@ -449,7 +452,7 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert core_requirements[0].specifier.contains("5.10.0b1")
+        assert not core_requirements[0].specifier.contains("5.10.0b1")
         assert core_requirements[0].specifier.contains("5.10.0b2")
         required = {
             f"{MODULE}/ui/manifest.json",
