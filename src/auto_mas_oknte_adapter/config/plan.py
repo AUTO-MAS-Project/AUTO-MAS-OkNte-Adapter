@@ -25,8 +25,6 @@ from typing import Any, Literal
 from auto_mas_core import PlanEntry
 from auto_mas_core.host.config import (
     ConfigGroup,
-    DeclarativeBlock,
-    PluginBlock,
     Virtual,
     virtual_field,
 )
@@ -110,11 +108,6 @@ class PlanDaysConfig(PlanEntry):
 
 class OkNtePlanConfig(PlanDaysConfig):
     """按北京时间 05:00 切日，叠加当日任务设置。"""
-
-    ui_blocks = (
-        DeclarativeBlock(("Info",)),
-        PluginBlock("plan", fallback_groups=("ALL", *WEEKDAYS, *ROTATION_DAYS)),
-    )
 
     def current_group(self, now: datetime) -> str:
         # 异环按北京时间凌晨五点切日，周计划和多天轮换使用同一边界。

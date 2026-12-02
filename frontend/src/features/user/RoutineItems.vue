@@ -2,13 +2,13 @@
 import { computed } from 'vue'
 import { ArrowDownOutlined, ArrowUpOutlined } from '@ant-design/icons-vue'
 import { NoData } from '@auto-mas/ui'
-import type { Panel } from './bridge'
+import type { Panel } from '../../shared/bridge'
 import {
   isPlainJsonObject,
   type ConfigField,
   type JsonValue,
   type RoutineItemValue,
-} from './configTypes'
+} from '../../shared/configTypes'
 
 const props = withDefaults(
   defineProps<{

@@ -23,5 +23,9 @@
       }
     }
   },
-  "bindings": [{ "surface": "plan", "planType": "OkNtePlanConfig", "page": "plan" }]
+  "bindings": [
+    { "surface": "script", "scriptType": "OkNte", "page": "script" },
+    { "surface": "user", "scriptType": "OkNte", "page": "user" },
+    { "surface": "plan", "planType": "OkNtePlanConfig", "page": "plan" }
+  ]
 }

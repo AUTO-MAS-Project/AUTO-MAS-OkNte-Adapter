@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import type { ConfigBatch, EditorDetail } from './ConfigEditor.vue'
+import type { ConfigBatch, EditorDetail } from '../features/user/editorTypes'
 import { deleteNestedJsonPatch, setNestedJsonPatch, type JsonValue } from './configTypes'
 
 export function useEditorDraft() {
@@ -31,9 +31,11 @@ export function useEditorDraft() {
   }
 
   function reset(detail?: EditorDetail) {
-    changes.value = detail ? Object.fromEntries(detail.files.flatMap(file =>
-      file.overrides && Object.keys(file.overrides).length ? [[file.filename, file.overrides]] : [],
-    )) : {}
+    const next: ConfigBatch = {}
+    for (const file of detail?.files ?? []) {
+      if (file.overrides && Object.keys(file.overrides).length) next[file.filename] = file.overrides
+    }
+    changes.value = next
     invalid.value = {}
   }
 

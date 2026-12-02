@@ -25,9 +25,6 @@ from auto_mas_core import UserEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
-    DeclarativeBlock,
-    HostBlock,
-    PluginBlock,
     Virtual,
     collection,
     encrypted,
@@ -59,14 +56,6 @@ class OkNteUserConfig(UserEntry):
 
     related_config: ClassVar = {}
     ui_native_session = "config"
-    ui_blocks = (
-        HostBlock("config_restore"),
-        HostBlock("native_session"),
-        DeclarativeBlock(("Info",)),
-        PluginBlock("user", fallback_groups=("Task",)),
-        DeclarativeBlock(("Notify",)),
-        HostBlock("webhooks"),
-    )
 
     OKNTE_TASK_BOOK: ClassVar[dict[int, str]] = {
         1: "启动游戏",

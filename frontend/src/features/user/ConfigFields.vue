@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import { UndoOutlined } from '@ant-design/icons-vue'
 import { NoData, SectionCard } from '@auto-mas/ui'
-import { isFieldVisibleInScope, type ConfigField, type JsonValue } from './configTypes'
-import type { Panel } from './bridge'
+import { isFieldVisibleInScope, type ConfigField, type JsonValue } from '../../shared/configTypes'
+import type { Panel } from '../../shared/bridge'
 import ValueControl from './ValueControl.vue'
 
 const props = withDefaults(
