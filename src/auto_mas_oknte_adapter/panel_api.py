@@ -13,7 +13,7 @@
 #   along with AUTO-MAS. If not, see <https://www.gnu.org/licenses/>.
 #   Contact: DLmaster_361@163.com
 
-"""OK-NTE 三页 PluginBlock 面板私有接口，统一执行宿主头部鉴权与目标校验。"""
+"""OK-NTE 三页整页原生面板私有接口，统一执行宿主头部鉴权与目标校验。"""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def _authorize(request: Request, entry: Any, page: str) -> None:
         or request.headers.get("x-plugin-ui-page") != page
     ):
         raise _error(403, "面板与配置类型不匹配")
-    mount = Plugin.frontend_block_pages(entry).get(page)
+    mount = Plugin.resolve_frontend_surfaces(entry).get(page)
     if mount is None or mount.activationId != request.headers.get(
         "x-plugin-ui-activation"
     ):
@@ -136,7 +136,9 @@ async def update_script_root(script: ScriptPanel, body: RootPathPatch):
             or validated_script.ConfigPath is None
             or validated_script.LogPath is None
         ):
-            raise ValueError("所选根目录或派生路径受安全路径策略限制，不能与 AUTO-MAS 目录重叠")
+            raise ValueError(
+                "所选根目录或派生路径受安全路径策略限制，不能与 AUTO-MAS 目录重叠"
+            )
         await Config.update_script(
             str(script.uid),
             {
@@ -194,6 +196,16 @@ async def list_user_configs(ctx: UserPanel):
         "configPath": str(mas_config_dir) if mas_config_dir else None,
         "warnings": warnings,
     }
+
+
+@router.get("/editor/user/{script_id}/{user_id}/plans")
+async def list_user_plans(_ctx: UserPanel):
+    """账号页计划选择器：只列出本插件的计划表，标签取计划表名称。"""
+    return [
+        {"value": str(uid), "label": plan.Info.Name}
+        for uid, plan in Config.PlanConfig.items()
+        if isinstance(plan, OkNtePlanConfig)
+    ]
 
 
 @router.put("/editor/user/{script_id}/{user_id}/configs")

@@ -1,65 +1,20 @@
-import { computed, onScopeDispose, ref, type ComputedRef } from 'vue'
-import zh from '../../src/auto_mas_oknte_adapter/i18n/zh-CN.json'
-import en from '../../src/auto_mas_oknte_adapter/i18n/en-US.json'
-import ja from '../../src/auto_mas_oknte_adapter/i18n/ja-JP.json'
+import { computed, onScopeDispose, ref } from 'vue'
+import type {
+  PluginPanelChange,
+  PluginPanelContext,
+  PluginPanelTarget,
+} from '@auto-mas/host'
 import type { JsonValue } from './configTypes'
 
 export type ConfigValue = JsonValue
 export type Config = Record<string, Record<string, ConfigValue>>
-export type Target = {
-  kind: 'script' | 'setup' | 'user' | 'plan' | 'settings' | 'notification' | 'tools'
-  pluginId?: string | null
-  channelId?: string | null
-  scriptId: string | null
-  userId: string | null
-  planId: string | null
-  day?: string
-  configUid: string
-}
+export type Target = PluginPanelTarget
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'
 export type Change = { group: string; field: string; value: ConfigValue }
 export type Filters = { name: string; extensions: string[] }[]
 type Failure = { code?: number; message?: string; updatedFiles?: string[] }
-export type Reply<T> = {
-  ok: boolean
-  status: number
-  data: T & Failure & { detail?: string | Failure }
-}
 
-export interface HostPluginPanelContext {
-  readonly target: Target
-  readonly surface: Target['kind']
-  readonly locale: ComputedRef<string>
-  readonly locked: ComputedRef<boolean>
-  readonly busy: ComputedRef<boolean>
-  readonly values: ComputedRef<Config>
-  readonly fieldErrors: ComputedRef<Record<string, string>>
-  readonly configRevision: ComputedRef<number>
-  t: (key: string, params?: Record<string, unknown>) => string
-  request: (method: string, path: string, body?: unknown) => Promise<Reply<unknown>>
-  saveConfig: (
-    changes: Change[],
-    phase?: 'draft' | 'commit'
-  ) => Promise<{ ok: boolean; code?: string; message?: string }>
-  pickPath: (options: {
-    mode: 'file' | 'folder'
-    title?: string
-    defaultPath?: string
-    filters?: Filters
-  }) => Promise<{ cancelled?: boolean; path?: string | null; ok?: boolean; code?: string }>
-  confirm: (options: {
-    title?: string
-    message: string
-    confirmText?: string
-    cancelText?: string
-    danger?: boolean
-  }) => Promise<{ confirmed: boolean }>
-  notify: (severity: 'info' | 'success' | 'warning' | 'error', message: string) => void
-  onConfigReloaded: (listener: (revision: number) => void) => () => void
-}
-
-const prefix = 'plugins.oknte_adapter.'
-const catalogs: Record<string, Record<string, string>> = { 'zh-CN': zh, 'en-US': en, 'ja-JP': ja }
+export type HostPluginPanelContext = PluginPanelContext
 
 export class PanelRequestError extends Error {
   constructor(
@@ -83,7 +38,7 @@ export function usePanel(host: HostPluginPanelContext) {
   onScopeDispose(offReload)
 
   const config = computed<Config>(() => {
-    const base = host.values.value ?? {}
+    const base = (host.values.value ?? {}) as unknown as Config
     const overrides = localOverrides.value
     const groups = Object.keys(overrides)
     if (!groups.length) return base
@@ -102,7 +57,8 @@ export function usePanel(host: HostPluginPanelContext) {
   )
 
   function t(key: string, params: Record<string, string | number> = {}) {
-    const currentLocale = localeCode.value
+    // 依赖 localeCode 保证语言切换时响应式刷新
+    void localeCode.value
     const isConfig = key.startsWith('config.')
     const localKey = isConfig
       ? key.includes('.options.')
@@ -111,12 +67,9 @@ export function usePanel(host: HostPluginPanelContext) {
       : 'panel.' + key
     const hostKey = isConfig ? localKey.slice('config.'.length) : localKey
     const translated = host.t(hostKey, Object.keys(params).length ? params : undefined)
-    if (translated && translated !== hostKey) return translated
-    const catalog =
-      catalogs[currentLocale] ??
-      (currentLocale.startsWith('zh') ? zh : currentLocale.startsWith('ja') ? ja : en)
-    const fallback = catalog[prefix + localKey] ?? key
-    return fallback.replace(/\{(\w+)\}/g, (token, name) => String(params[name] ?? token))
+    // 宿主对缺失词条原样回传键名，此时退回调用方提供的键
+    if (!translated || translated === hostKey) return key
+    return translated.replace(/\{(\w+)\}/g, (token, name) => String(params[name] ?? token))
   }
 
   function report(cause: unknown) {
@@ -159,21 +112,26 @@ export function usePanel(host: HostPluginPanelContext) {
         : active.userId
           ? `user/${active.scriptId}/${active.userId}`
           : `script/${active.scriptId}`
-    const reply = (await host.request(method, `/editor/${path}${suffix}`, body)) as Reply<T>
-    if (!reply.ok || (reply.data?.code !== undefined && reply.data.code !== 200)) {
-      const detail = reply.data?.detail
+    const reply = await host.request(method, `/editor/${path}${suffix}`, body)
+    // 宿主失败时把 detail 收在响应体里，SDK 只声明了字符串形态，这里按联合类型读取。
+    const data = reply.data as unknown as Failure & { detail?: string | Failure }
+    if (!reply.ok || (data?.code !== undefined && data.code !== 200)) {
+      const detail = data?.detail
       const message = typeof detail === 'string' ? detail : detail?.message
       throw new PanelRequestError(
         reply.status,
-        message || reply.data?.message || `HTTP ${reply.status}`,
+        message || data?.message || `HTTP ${reply.status}`,
         typeof detail === 'object' ? (detail?.updatedFiles ?? []) : []
       )
     }
-    return reply.data
+    return data as unknown as T
   }
 
   async function save(changes: Change[]) {
-    const result = await host.saveConfig(changes, 'commit')
+    const result = await host.saveConfig(
+      changes as unknown as PluginPanelChange[],
+      'commit'
+    )
     if (!result.ok) throw new Error(result.message || t('common.saveFailed'))
     if (Object.keys(localOverrides.value).length) {
       const next: Config = { ...localOverrides.value }

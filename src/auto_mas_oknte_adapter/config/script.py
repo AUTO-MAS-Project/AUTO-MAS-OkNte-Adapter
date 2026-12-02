@@ -25,8 +25,6 @@ from auto_mas_core import DesktopSessionRunFields, ScriptEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
-    HostBlock,
-    PluginBlock,
     UiVisibility,
     Virtual,
     collection,
@@ -111,11 +109,6 @@ class OkNteConfig(ScriptEntry):
 
     related_config: ClassVar = {}
     ui_native_session = "config"
-    ui_blocks = (
-        PluginBlock("script", fallback_groups=("Info", "Game", "Run", "Script")),
-        HostBlock("game_binding"),
-        HostBlock("native_session"),
-    )
 
     class GameFields(ConfigGroup):
         AccountSwitch: bool = Field(

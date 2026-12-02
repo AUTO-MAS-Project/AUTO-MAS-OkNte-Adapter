@@ -14,7 +14,6 @@ from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
 from app.models.config import PluginRecord, PluginRegistryCollection
-from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
@@ -45,15 +44,23 @@ def frontend_mount():
         for page in PAGES
     }
     assert manifest["bindings"] == [
-        {"surface": "plan", "planType": "OkNtePlanConfig", "page": "plan"}
+        {"surface": "script", "scriptType": "OkNte", "page": "script"},
+        {"surface": "user", "scriptType": "OkNte", "page": "user"},
+        {"surface": "plan", "planType": "OkNtePlanConfig", "page": "plan"},
     ]
     gate = CallGate()
-    frontend = MountedFrontend.load(
-        PACKAGE, NAME, "OkNte", "OkNtePlanConfig", gate, block_pages=PAGES
-    )
+    frontend = MountedFrontend.load(PACKAGE, NAME, "OkNte", "OkNtePlanConfig", gate)
     assert frontend is not None
     assert frontend.diagnostics == []
-    assert frontend.block_pages == PAGES
+    assert frontend.block_pages == frozenset()
+    assert [
+        (binding.surface, binding.scriptType, binding.planType, binding.page)
+        for binding in frontend.bindings
+    ] == [
+        ("script", "OkNte", None, "script"),
+        ("user", "OkNte", None, "user"),
+        ("plan", None, "OkNtePlanConfig", "plan"),
+    ]
     return frontend
 
 
@@ -180,45 +187,16 @@ async def test_three_editor_blocks_and_restore_targets(editor):
     script_mount = frontend.surface_mount(name=NAME, page="script")
     user_mount = frontend.surface_mount(name=NAME, page="user")
     plan_mount = frontend.surface_mount(name=NAME, page="plan")
-    assert config_editor_context(script).blocks == [
-        PluginBlockOut(
-            pageId="script",
-            fallbackGroups=["Info", "Game", "Run", "Script"],
-            mount=script_mount,
-        ),
-        HostBlockOut(name="game_binding"),
-        HostBlockOut(name="native_session"),
-    ]
+    script_ui = config_editor_context(script)
+    assert script_ui.blocks is None
+    assert script_ui.frontendSurfaces == {"script": script_mount}
     user_ui = config_editor_context(user)
-    assert user_ui.blocks == [
-        HostBlockOut(name="config_restore"),
-        HostBlockOut(name="native_session"),
-        DeclarativeBlockOut(groups=["Info"]),
-        PluginBlockOut(pageId="user", fallbackGroups=["Task"], mount=user_mount),
-        DeclarativeBlockOut(groups=["Notify"]),
-        HostBlockOut(name="webhooks"),
-    ]
+    assert user_ui.blocks is None
+    assert user_ui.frontendSurfaces == {"user": user_mount}
     assert user_ui.nativeSession == "config"
     plan_ui = config_editor_context(plan)
-    assert plan_ui.frontendSurfaces["plan"] == plan_mount
-    assert plan_ui.blocks == [
-        DeclarativeBlockOut(groups=["Info"]),
-        PluginBlockOut(
-            pageId="plan",
-            fallbackGroups=[
-                "ALL",
-                "Monday",
-                "Tuesday",
-                "Wednesday",
-                "Thursday",
-                "Friday",
-                "Saturday",
-                "Sunday",
-                *(f"Day{i}" for i in range(1, 32)),
-            ],
-            mount=plan_mount,
-        ),
-    ]
+    assert plan_ui.blocks is None
+    assert plan_ui.frontendSurfaces == {"plan": plan_mount}
 
 
 def editor_headers(frontend, page):
@@ -234,6 +212,7 @@ ROUTES = [
     ("POST", "user", "/task-preview", {"taskIndex": 2}),
     ("POST", "user", "/configs/list", None),
     ("PUT", "user", "/configs", {"configs": {}}),
+    ("GET", "user", "/plans", None),
     ("GET", "plan", "", None),
     ("GET", "plan", "/slots/Monday", None),
     ("PUT", "plan", "/slots/Monday", {"configs": {}}),

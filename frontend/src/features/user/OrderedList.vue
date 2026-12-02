@@ -6,8 +6,8 @@ import {
   DeleteOutlined,
   PlusOutlined,
 } from '@ant-design/icons-vue'
-import type { Panel } from './bridge'
-import type { JsonValue } from './configTypes'
+import type { Panel } from '../../shared/bridge'
+import type { JsonValue } from '../../shared/configTypes'
 
 const props = withDefaults(
   defineProps<{

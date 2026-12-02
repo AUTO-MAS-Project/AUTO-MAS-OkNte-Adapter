@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { FolderOpenOutlined } from '@ant-design/icons-vue'
 import { SwitchTile } from '@auto-mas/ui'
-import type { Panel } from './bridge'
-import type { ConfigField, JsonValue } from './configTypes'
+import type { Panel } from '../../shared/bridge'
+import type { ConfigField, JsonValue } from '../../shared/configTypes'
 import OrderedList from './OrderedList.vue'
 import RoutineItems from './RoutineItems.vue'
 
