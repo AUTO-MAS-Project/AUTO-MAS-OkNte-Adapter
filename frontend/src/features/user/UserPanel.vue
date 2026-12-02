@@ -182,7 +182,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="oknte-panel">
+  <a-form layout="vertical" class="oknte-panel">
     <a-alert
       v-if="error"
       type="error"
@@ -289,7 +289,7 @@ onMounted(() => {
             :description="t('user.exitOnFinishHint')"
             :checked="exitOnFinish"
             :disabled="disabled"
-            @change="(checked: boolean) => { exitOnFinish = checked }"
+            @update:checked="(checked: boolean) => { exitOnFinish = checked }"
           />
         </a-col>
       </a-row>
@@ -348,5 +348,5 @@ onMounted(() => {
       </template>
       <a-alert v-else type="info" show-icon :message="t('user.quickConfigOff')" />
     </SectionCard>
-  </div>
+  </a-form>
 </template>
