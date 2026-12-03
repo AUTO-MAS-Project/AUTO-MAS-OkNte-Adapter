@@ -5,10 +5,11 @@ import {
   NotifyBlock,
   ScriptHooksBlock,
 } from '@auto-mas/blocks'
-import type { HostPluginPanelContext } from '../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import UserPanel from '../features/user/UserPanel.vue'
 
-defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
 </script>
 
 <template>

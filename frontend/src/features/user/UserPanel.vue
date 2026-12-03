@@ -1,15 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, provide, onMounted, ref, shallowRef, watch } from 'vue'
 import { HistoryOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons-vue'
 import { FieldLabelWithHint, SectionCard, SwitchTile } from '@auto-mas/ui'
-import { PanelRequestError, usePanel, type HostPluginPanelContext } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { PanelRequestError, requestEditor } from '../../shared/editorRequests'
+import { translateEditorLabel } from '../../shared/editorLabels'
+import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
 import ConfigEditor from './ConfigEditor.vue'
 import type { EditorDetail } from './editorTypes'
 import { useEditorDraft } from '../../shared/editorDraft'
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
-const { t, config, disabled, working, error, status } = panel
+const config = panel.values
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+provide(operationFeedbackKey, feedback)
+const { working, error, run, status } = feedback
+const fieldError = (group: string, field: string) => panel.fieldErrors.value[group + '.' + field]
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 
 type PlanOption = { value: string; label: string }
 
@@ -39,7 +48,7 @@ const taskOptions = computed(() =>
     label: `${index} · ${t('user.tasks.' + index)}`,
   }))
 )
-const canRestore = computed(() => panel.host.hasBackupTargets?.value === true)
+const canRestore = computed(() => panel.hasBackupTargets?.value === true)
 
 watch(
   [() => config.value.Task?.TaskIndex, () => config.value.Task?.ExitOnFinish],
@@ -60,7 +69,7 @@ watch(
     let current = true
     const timer = window.setTimeout(async () => {
       try {
-        const reply = await panel.editor<{ argv: string[] }>('POST', '/task-preview', {
+        const reply = await requestEditor<{ argv: string[] }>(panel, 'POST', '/task-preview', {
           taskIndex: index,
           exitOnFinish: exit,
         })
@@ -78,29 +87,30 @@ watch(
 )
 
 function saveTask() {
-  return panel.run(async () => {
-    await panel.save([
+  return run(async () => {
+    const saved = await panel.saveConfig([
       { group: 'Task', field: 'TaskIndex', value: taskIndex.value },
       { group: 'Task', field: 'ExitOnFinish', value: exitOnFinish.value },
-    ])
-    panel.notify(t('common.saved'))
+    ], 'commit')
+    if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
+    panel.notify('success', t('common.saved'))
   })
 }
 
 type UserDetail = NonNullable<typeof detail.value>
-const list = () => panel.editor<UserDetail>('POST', '/configs/list')
+const list = () => requestEditor<UserDetail>(panel, 'POST', '/configs/list')
 
 function load() {
-  return panel.run(async () => {
+  return run(async () => {
     detail.value = await list()
   })
 }
 
 function loadPlans() {
-  return panel.run(async () => {
+  return run(async () => {
     plansError.value = ''
     try {
-      plans.value = await panel.editor<PlanOption[]>('GET', '/plans')
+      plans.value = await requestEditor<PlanOption[]>(panel, 'GET', '/plans')
     } catch (cause) {
       plansError.value = cause instanceof Error ? cause.message : String(cause)
     }
@@ -110,14 +120,15 @@ function loadPlans() {
 function savePlanMode(value: unknown) {
   const next = String(value)
   if (next === planMode.value) return Promise.resolve()
-  return panel.run(async () => {
-    await panel.saveField('Info', 'PlanMode', next)
-    panel.notify(t('common.saved'))
+  return run(async () => {
+    const saved = await panel.saveConfig([{ group: 'Info', field: 'PlanMode', value: next }], 'commit')
+    if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
+    panel.notify('success', t('common.saved'))
   })
 }
 
 function saveConfigs() {
-  return panel.run(async () => {
+  return run(async () => {
     const discardSaved = (files: string[]) => {
       const saved = new Set(files.map(filename => filename.toLowerCase()))
       for (const filename of Object.keys(changes.value)) {
@@ -127,7 +138,7 @@ function saveConfigs() {
     }
     let updated: string[]
     try {
-      const result = await panel.editor<{ updatedFiles: string[] }>('PUT', '/configs', {
+      const result = await requestEditor<{ updatedFiles: string[] }>(panel, 'PUT', '/configs', {
         configs: changes.value,
       })
       updated = result.updatedFiles
@@ -140,7 +151,7 @@ function saveConfigs() {
         throw cause
       const names = discardSaved(cause.updatedFiles)
       status.value = t('user.partial', { files: cause.updatedFiles.join(', ') })
-      panel.notify(status.value, 'warning')
+      panel.notify('warning', status.value)
       try {
         const latest = await list()
         const replacements = new Map(latest.files.map(file => [file.filename.toLowerCase(), file]))
@@ -166,7 +177,7 @@ function saveConfigs() {
     }
 
     discardSaved(updated)
-    panel.notify(t('common.saved'))
+    panel.notify('success', t('common.saved'))
     detail.value = await list()
   })
 }
@@ -204,8 +215,8 @@ onMounted(() => {
       <a-row :gutter="24" align="middle">
         <a-col :xs="24" :md="12">
           <a-form-item
-            :validate-status="panel.fieldError('Info', 'PlanMode') ? 'error' : undefined"
-            :help="panel.fieldError('Info', 'PlanMode') || plansError || undefined"
+            :validate-status="fieldError('Info', 'PlanMode') ? 'error' : undefined"
+            :help="fieldError('Info', 'PlanMode') || plansError || undefined"
           >
             <template #label>
               <FieldLabelWithHint
@@ -241,7 +252,7 @@ onMounted(() => {
             v-if="canRestore"
             size="small"
             :disabled="disabled"
-            @click="panel.host.openRestoreModal?.()"
+            @click="panel.openRestoreModal?.()"
           >
             <template #icon><HistoryOutlined /></template>
             {{ t('user.restore') }}
@@ -261,8 +272,8 @@ onMounted(() => {
       <a-row :gutter="24" align="middle">
         <a-col :xs="24" :md="14">
           <a-form-item
-            :validate-status="panel.fieldError('Task', 'TaskIndex') ? 'error' : undefined"
-            :help="panel.fieldError('Task', 'TaskIndex') || (planBound ? t('user.taskFromPlan') : '')"
+            :validate-status="fieldError('Task', 'TaskIndex') ? 'error' : undefined"
+            :help="fieldError('Task', 'TaskIndex') || (planBound ? t('user.taskFromPlan') : '')"
           >
             <template #label>
               <FieldLabelWithHint
@@ -330,6 +341,7 @@ onMounted(() => {
         </div>
         <a-spin v-if="!detail && working" />
         <ConfigEditor
+          :disabled="disabled"
           v-if="detail"
           :panel="panel"
           :detail="detail"

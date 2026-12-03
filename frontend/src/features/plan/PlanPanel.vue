@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import {
   ArrowLeftOutlined,
   ReloadOutlined,
@@ -7,7 +7,10 @@ import {
   UndoOutlined,
 } from '@ant-design/icons-vue'
 import { SectionCard } from '@auto-mas/ui'
-import { usePanel, type ConfigValue, type HostPluginPanelContext } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { requestEditor } from '../../shared/editorRequests'
+import { translateEditorLabel } from '../../shared/editorLabels'
+import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
 import type { ConfigField } from '../../shared/configTypes'
 import ConfigEditor from '../user/ConfigEditor.vue'
 import type { EditorDetail } from '../user/editorTypes'
@@ -32,12 +35,21 @@ import {
 type Overview = { mode: string; rotateDays: number; slots: string[]; currentSlot: string }
 type Slot = EditorDetail & { day: string; referenceScriptId: string | null }
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
-const { config, t, disabled, error, working } = panel
+const config = panel.values
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+provide(operationFeedbackKey, feedback)
+const { working, error, run } = feedback
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 
 const overview = shallowRef<Overview>()
 const slot = shallowRef<Slot>()
+const savedSlots = ref<Record<string, PlanConfigs>>({})
+watch(panel.configRevision, () => {
+  savedSlots.value = {}
+})
 const draft = useEditorDraft()
 const { changes, invalid, hasInvalid } = draft
 const initial = ref('')
@@ -98,7 +110,7 @@ function dayLabel(day: string) {
 const pathFor = (day: string) => '/slots/' + encodeURIComponent(day)
 
 function configsOf(day: string): PlanConfigs {
-  return planConfigs(config.value, day)
+  return savedSlots.value[day] ?? planConfigs(config.value, day)
 }
 
 function isAnomalyColumn(column: string) {
@@ -163,14 +175,14 @@ function optionsOf(day: string, column: string) {
 }
 
 async function loadSlot(day: string) {
-  const next = await panel.editor<Slot>('GET', pathFor(day))
+  const next = await requestEditor<Slot>(panel, 'GET', pathFor(day))
   slot.value = next
   draft.reset(next)
   initial.value = JSON.stringify(changes.value)
 }
 
 function requestedDay(next: Overview): string {
-  const raw = panel.requestedPlanDay.value?.trim()
+  const raw = panel.target.kind === 'plan' ? panel.target.day?.trim() : undefined
   if (!raw) return ''
   const day = /^\d+$/.test(raw) ? `Day${Number(raw)}` : raw
   return next.slots.includes(day) ? day : ''
@@ -178,7 +190,7 @@ function requestedDay(next: Overview): string {
 
 async function loadOverview(refresh = false) {
   loadedMode.value = planMode.value
-  const next = await panel.editor<Overview>('GET')
+  const next = await requestEditor<Overview>(panel, 'GET')
   overview.value = next
   const requested = requestedDay(next)
   if (requested) {
@@ -192,13 +204,13 @@ async function loadOverview(refresh = false) {
   }
   const selected = next.slots.includes(slot.value.day) ? slot.value.day : next.currentSlot
   if (refresh || selected !== slot.value.day) {
-    if (!dirty.value || (await panel.confirm(t('plan.discardDraft')))) await loadSlot(selected)
+    if (!dirty.value || (await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) await loadSlot(selected)
   }
 }
 
 function openDetail(day: string) {
-  return panel.run(async () => {
-    if (dirty.value && !(await panel.confirm(t('plan.discardDraft')))) return
+  return run(async () => {
+    if (dirty.value && !(await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) return
     await loadSlot(day)
     detailDay.value = day
   })
@@ -215,12 +227,11 @@ function closeDetail() {
  * 并同步本地覆写让总览表立即回显新值。
  */
 function persist(day: string, next: PlanConfigs) {
-  return panel.run(async () => {
-    await panel.editor('PUT', pathFor(day), { configs: next })
-    panel.patchLocalConfig({
-      [day]: { Key: { Configs: next as unknown as ConfigValue } },
-    })
-    panel.notify(t('common.saved'))
+  return run(async () => {
+    const revision = panel.configRevision.value
+    const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(day), { configs: next })
+    if (revision === panel.configRevision.value) savedSlots.value[day] = saved.configs
+    panel.notify('success', t('common.saved'))
     if (detailDay.value === day) await loadSlot(day)
   })
 }
@@ -249,22 +260,26 @@ function editWeekly(day: string, targets: string[] | null) {
 }
 
 function save(reset = false) {
-  return panel.run(async () => {
+  return run(async () => {
     const current = slot.value
-    if (!current || (reset && !(await panel.confirm(t('plan.confirmReset'))))) return
-    await panel.editor('PUT', pathFor(current.day), { configs: reset ? {} : changes.value })
+    if (!current || (reset && !(await panel.confirm({ message: t('plan.confirmReset'), danger: true })).confirmed)) return
+    const revision = panel.configRevision.value
+    const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(current.day), {
+      configs: reset ? {} : changes.value,
+    })
+    if (revision === panel.configRevision.value) savedSlots.value[current.day] = saved.configs
     if (reset) draft.reset()
     initial.value = JSON.stringify(changes.value)
-    panel.notify(t('common.saved'))
+    panel.notify('success', t('common.saved'))
     await loadSlot(current.day)
   })
 }
 
 watch([planMode, working], ([mode, busy]) => {
-  if (!busy && loadedMode.value && mode !== loadedMode.value) void panel.run(loadOverview)
+  if (!busy && loadedMode.value && mode !== loadedMode.value) void run(loadOverview)
 })
 
-onMounted(() => void panel.run(() => loadOverview()))
+onMounted(() => void run(() => loadOverview()))
 </script>
 
 <template>
@@ -282,7 +297,7 @@ onMounted(() => void panel.run(() => loadOverview()))
             size="small"
             :disabled="working"
             :loading="working"
-            @click="panel.run(() => loadOverview(true))"
+            @click="run(() => loadOverview(true))"
           >
             <template #icon><ReloadOutlined /></template>
             {{ t('common.reload') }}
@@ -412,6 +427,7 @@ onMounted(() => void panel.run(() => loadOverview()))
       <a-alert type="info" show-icon :message="t('plan.inheritHint')" class="oknte-plan-hint" />
 
       <ConfigEditor
+        :disabled="disabled"
         :key="slot.day"
         :panel="panel"
         :detail="slot"

@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { UndoOutlined } from '@ant-design/icons-vue'
 import { NoData, SectionCard } from '@auto-mas/ui'
-import type { Panel } from '../../shared/bridge'
+import type { PluginPanelContext } from '@auto-mas/host'
+import { translateEditorLabel } from '../../shared/editorLabels'
 import {
   isPlainJsonObject,
   readJsonPath,
@@ -13,7 +14,8 @@ import ConfigFields from './ConfigFields.vue'
 import type { ConfigBatch, EditorDetail, EditorFile, EditorFileData } from './editorTypes'
 
 const props = defineProps<{
-  panel: Panel
+  panel: PluginPanelContext
+  disabled: boolean
   detail: EditorDetail
   changes: ConfigBatch
   invalid: Record<string, Record<string, string>>
@@ -25,7 +27,7 @@ const emit = defineEmits<{
   invalid: [file: string, path: string[], text?: string]
 }>()
 
-const t = props.panel.t
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(props.panel, key, params)
 const activeFilename = ref('')
 const groupNames: Record<string, string> = {
   常规: 'general',
@@ -48,7 +50,7 @@ const active = computed(
   () => allFiles.value.find(file => file.filename === activeFilename.value) ?? allFiles.value[0]
 )
 const readOnly = computed(() => active.value?.editable === false || Boolean(active.value?.parseError))
-const fieldsDisabled = computed(() => props.panel.disabled.value || readOnly.value)
+const fieldsDisabled = computed(() => props.disabled || readOnly.value)
 
 watch(
   allFiles,

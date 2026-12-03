@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { UndoOutlined } from '@ant-design/icons-vue'
 import { NoData, SectionCard } from '@auto-mas/ui'
 import { isFieldVisibleInScope, type ConfigField, type JsonValue } from '../../shared/configTypes'
-import type { Panel } from '../../shared/bridge'
+import type { PluginPanelContext } from '@auto-mas/host'
+import { translateEditorLabel } from '../../shared/editorLabels'
 import ValueControl from './ValueControl.vue'
 
 const props = withDefaults(
@@ -14,11 +15,13 @@ const props = withDefaults(
     isOverridden?: (path: string[]) => boolean
     invalid: Record<string, string>
     labels: Record<string, string>
-    panel: Panel
+    panel: PluginPanelContext
     disabled?: boolean
   }>(),
   { path: () => [], disabled: false }
 )
+
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(props.panel, key, params)
 
 const emit = defineEmits<{
   change: [path: string[], value: JsonValue]
@@ -39,7 +42,7 @@ const fieldPath = (name: string) => [...props.path, name]
 
 <template>
   <div class="oknte-fields-list">
-    <NoData v-if="!visible.length" :description="panel.t('fields.empty')" />
+    <NoData v-if="!visible.length" :description="t('fields.empty')" />
     <div v-for="field in visible" :key="field.name" class="oknte-field-entry">
       <SectionCard
         v-if="field.children"
@@ -81,7 +84,7 @@ const fieldPath = (name: string) => [...props.path, name]
         @click="emit('inherit', fieldPath(field.name))"
       >
         <template #icon><UndoOutlined /></template>
-        {{ panel.t('plan.inheritField', { field: field.label || field.name }) }}
+        {{ t('plan.inheritField', { field: field.label || field.name }) }}
       </a-button>
     </div>
   </div>
