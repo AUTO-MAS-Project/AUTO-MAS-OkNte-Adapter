@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Panel } from '../../shared/bridge'
+import type { translateEditorLabel } from '../../shared/editorLabels'
 import { hasWeeklyOverride, weeklyEnabled, weeklyTargets, type PlanConfigs } from './planDays'
 
 const props = defineProps<{
   configs: PlanConfigs
   options: string[]
   label: string
-  t: Panel['t']
+  t: (key: string, params?: Parameters<typeof translateEditorLabel>[2]) => string
   disabled?: boolean
 }>()
 const emit = defineEmits<{ save: [targets: string[] | null] }>()

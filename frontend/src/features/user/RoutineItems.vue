@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { ArrowDownOutlined, ArrowUpOutlined } from '@ant-design/icons-vue'
 import { NoData } from '@auto-mas/ui'
-import type { Panel } from '../../shared/bridge'
+import type { translateEditorLabel } from '../../shared/editorLabels'
 import {
   isPlainJsonObject,
   type ConfigField,
@@ -15,7 +15,7 @@ const props = withDefaults(
     field: ConfigField
     value?: JsonValue
     labels: Record<string, string>
-    t: Panel['t']
+    t: (key: string, params?: Parameters<typeof translateEditorLabel>[2]) => string
     disabled?: boolean
   }>(),
   { disabled: false }

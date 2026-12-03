@@ -2,11 +2,19 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { FolderOpenOutlined } from '@ant-design/icons-vue'
 import { FieldLabelWithHint, SectionCard, SwitchTile } from '@auto-mas/ui'
-import { usePanel, type ConfigValue, type HostPluginPanelContext } from '../../shared/bridge'
+import { usePanel, type PluginPanelContext, type PluginPanelValue } from '@auto-mas/host'
+import { requestEditor } from '../../shared/editorRequests'
+import { translateEditorLabel } from '../../shared/editorLabels'
+import { createOperationFeedback } from '../../shared/operationFeedback'
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
-const { t, config, disabled, working, error } = panel
+const config = panel.values
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+const { working, error, run } = feedback
+const fieldError = (group: string, field: string) => panel.fieldErrors.value[group + '.' + field]
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
 
 const derivedFields = ['ScriptPath', 'ConfigPath', 'LogPath', 'ConfigPathMode'] as const
 const runLimits = ['HardTimeLimit', 'ProxyTimesLimit', 'RunTimeLimit', 'RunTimesLimit'] as const
@@ -22,7 +30,24 @@ const CLIENT_EXE = 'htgame.exe'
 const gameEnabled = computed(() => config.value.Game?.Enabled === true)
 const launchBeforeTask = computed(() => config.value.Game?.LaunchBeforeTask === true)
 const launchMode = computed(() => String(config.value.Game?.LaunchMode || 'Autoplay'))
-const rootPath = computed(() => String(config.value.Info?.RootPath || ''))
+type RootLayout = {
+  rootPath: string
+  scriptPath: string
+  configPath: string
+  logPath: string
+  configPathMode: string
+}
+const selectedRoot = ref<RootLayout>()
+watch(panel.configRevision, () => {
+  selectedRoot.value = undefined
+})
+const rootPath = computed(() => selectedRoot.value?.rootPath ?? String(config.value.Info?.RootPath || ''))
+const scriptPaths = computed(() => selectedRoot.value ? {
+  ScriptPath: selectedRoot.value.scriptPath,
+  ConfigPath: selectedRoot.value.configPath,
+  LogPath: selectedRoot.value.logPath,
+  ConfigPathMode: selectedRoot.value.configPathMode,
+} : config.value.Script)
 const launcherPath = computed(() => String(config.value.Game?.Path || ''))
 const launchModeDisabled = computed(
   () => disabled.value || !gameEnabled.value || !launchBeforeTask.value
@@ -50,13 +75,14 @@ function syncDrafts() {
   }
 }
 
-watch(config, syncDrafts, { immediate: true })
+watch([config, () => panel.configRevision.value], syncDrafts, { immediate: true })
 
-function saveField(group: string, field: string, value: ConfigValue) {
-  if (value === panel.value(group, field)) return Promise.resolve()
-  return panel.run(async () => {
-    await panel.saveField(group, field, value)
-    panel.notify(t('common.saved'))
+function saveField(group: string, field: string, value: PluginPanelValue) {
+  if (value === config.value[group]?.[field]) return Promise.resolve()
+  return run(async () => {
+    const saved = await panel.saveConfig([{ group, field, value }], 'commit')
+    if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
+    panel.notify('success', t('common.saved'))
   })
 }
 
@@ -78,7 +104,7 @@ function commitWaitTime() {
   const next =
     typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN
   if (!Number.isFinite(next) || next < 0 || next > 9999) {
-    const current = panel.value('Game', 'WaitTime')
+    const current = config.value.Game?.WaitTime
     waitTimeDraft.value = typeof current === 'number' ? current : undefined
     return Promise.resolve()
   }
@@ -91,7 +117,7 @@ function commitLimit(field: string) {
     typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN
   const min = runLimitMin[field]
   if (!Number.isFinite(next) || next < min || next > 9999) {
-    const current = panel.value('Run', field)
+    const current = config.value.Run?.[field]
     limitDrafts[field] = typeof current === 'number' ? current : undefined
     return Promise.resolve()
   }
@@ -99,45 +125,35 @@ function commitLimit(field: string) {
 }
 
 function chooseRoot() {
-  return panel.run(async () => {
-    const picked = await panel.pickPath('folder', rootPath.value || undefined)
+  return run(async () => {
+    const { path: picked } = await panel.pickPath({ mode: 'folder', defaultPath: rootPath.value || undefined })
     if (!picked) return
-    const derived = await panel.editor<{
-      rootPath: string
-      scriptPath: string
-      configPath: string
-      logPath: string
-      configPathMode: string
-    }>('PUT', '/root', { rootPath: picked })
-    panel.patchLocalConfig({
-      Info: { RootPath: derived.rootPath },
-      Script: {
-        ScriptPath: derived.scriptPath,
-        ConfigPath: derived.configPath,
-        LogPath: derived.logPath,
-        ConfigPathMode: derived.configPathMode,
-      },
-    })
-    panel.notify(t('common.saved'))
+    const revision = panel.configRevision.value
+    const layout = await requestEditor<RootLayout>(panel, 'PUT', '/root', { rootPath: picked })
+    if (revision === panel.configRevision.value) selectedRoot.value = layout
+    panel.notify('success', t('common.saved'))
   })
 }
 
 function chooseLauncher() {
-  return panel.run(async () => {
-    const picked = await panel.pickPath('file', launcherPath.value || undefined, [
-      { name: t('script.executableFilter'), extensions: ['exe'] },
-    ])
+  return run(async () => {
+    const { path: picked } = await panel.pickPath({
+      mode: 'file',
+      defaultPath: launcherPath.value || undefined,
+      filters: [{ name: t('script.executableFilter'), extensions: ['exe'] }],
+    })
     if (!picked) return
     const normalized = picked.replace(/\\/g, '/')
     if (!normalized.toLowerCase().endsWith('.exe') || normalized.toLowerCase().endsWith(`/${CLIENT_EXE}`)) {
-      await panel.confirm(t('script.launcherInvalid', { client: CLIENT_EXE }), true)
+      await panel.confirm({ message: t('script.launcherInvalid', { client: CLIENT_EXE }), danger: true })
       return
     }
-    await panel.save([
+    const saved = await panel.saveConfig([
       { group: 'Game', field: 'Path', value: picked },
       { group: 'Game', field: 'Type', value: 'Client' },
-    ])
-    panel.notify(t('common.saved'))
+    ], 'commit')
+    if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
+    panel.notify('success', t('common.saved'))
   })
 }
 </script>
@@ -157,8 +173,8 @@ function chooseLauncher() {
       <a-row :gutter="24">
         <a-col :xs="24" :md="8">
           <a-form-item
-            :validate-status="panel.fieldError('Info', 'Name') ? 'error' : undefined"
-            :help="panel.fieldError('Info', 'Name')"
+            :validate-status="fieldError('Info', 'Name') ? 'error' : undefined"
+            :help="fieldError('Info', 'Name')"
           >
             <template #label>
               <FieldLabelWithHint :text="t('config.Info.Name')" variant="form" />
@@ -174,8 +190,8 @@ function chooseLauncher() {
         </a-col>
         <a-col :xs="24" :md="16">
           <a-form-item
-            :validate-status="panel.fieldError('Info', 'RootPath') ? 'error' : undefined"
-            :help="panel.fieldError('Info', 'RootPath') || t('script.rootHint')"
+            :validate-status="fieldError('Info', 'RootPath') ? 'error' : undefined"
+            :help="fieldError('Info', 'RootPath') || t('script.rootHint')"
           >
             <template #label>
               <FieldLabelWithHint
@@ -221,8 +237,8 @@ function chooseLauncher() {
           <span class="oknte-derived-value">
             {{
               field === 'ConfigPathMode'
-                ? t('config.Script.ConfigPathMode.options.' + String(config.Script?.[field] ?? ''))
-                : String(config.Script?.[field] ?? '')
+                ? t('config.Script.ConfigPathMode.options.' + String(scriptPaths?.[field] ?? ''))
+                : String(scriptPaths?.[field] ?? '')
             }}
           </span>
         </a-descriptions-item>
@@ -270,8 +286,8 @@ function chooseLauncher() {
       <a-row :gutter="24">
         <a-col :xs="24" :md="12">
           <a-form-item
-            :validate-status="panel.fieldError('Game', 'LaunchMode') ? 'error' : undefined"
-            :help="panel.fieldError('Game', 'LaunchMode')"
+            :validate-status="fieldError('Game', 'LaunchMode') ? 'error' : undefined"
+            :help="fieldError('Game', 'LaunchMode')"
           >
             <template #label>
               <div class="oknte-launch-label">
@@ -321,8 +337,8 @@ function chooseLauncher() {
         </a-col>
         <a-col :xs="24" :sm="12" :md="6">
           <a-form-item
-            :validate-status="panel.fieldError('Game', 'Arguments') ? 'error' : undefined"
-            :help="panel.fieldError('Game', 'Arguments')"
+            :validate-status="fieldError('Game', 'Arguments') ? 'error' : undefined"
+            :help="fieldError('Game', 'Arguments')"
           >
             <template #label>
               <FieldLabelWithHint
@@ -343,8 +359,8 @@ function chooseLauncher() {
         </a-col>
         <a-col :xs="24" :sm="12" :md="6">
           <a-form-item
-            :validate-status="panel.fieldError('Game', 'WaitTime') ? 'error' : undefined"
-            :help="panel.fieldError('Game', 'WaitTime')"
+            :validate-status="fieldError('Game', 'WaitTime') ? 'error' : undefined"
+            :help="fieldError('Game', 'WaitTime')"
           >
             <template #label>
               <FieldLabelWithHint
@@ -375,8 +391,8 @@ function chooseLauncher() {
       <a-row :gutter="24">
         <a-col v-for="field in runLimits" :key="field" :xs="24" :sm="12" :lg="6">
           <a-form-item
-            :validate-status="panel.fieldError('Run', field) ? 'error' : undefined"
-            :help="panel.fieldError('Run', field)"
+            :validate-status="fieldError('Run', field) ? 'error' : undefined"
+            :help="fieldError('Run', field)"
           >
             <template #label>
               <FieldLabelWithHint

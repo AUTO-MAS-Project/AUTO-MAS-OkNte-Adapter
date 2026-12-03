@@ -1,4 +1,5 @@
-import type { Config, ConfigValue } from '../../shared/bridge'
+import type { PluginPanelConfig } from '@auto-mas/host'
+import type { JsonValue } from '../../shared/configTypes'
 
 export const ROUTINE_FILE = 'DailyRoutineTask.json'
 export const CONFIGS_FILE = 'DailyRoutineTaskConfigs.json'
@@ -6,9 +7,9 @@ export const ANOMALY_IDS = ['daily_anomaly', 'daily_anomaly_hunter'] as const
 export const WEEKLY_ITEM = 'anomaly_pilgrimage'
 
 /** 一天的覆写：文件名 → 该文件的字段分组，与 `Config` 的单日切片同形。 */
-export type PlanConfigs = Record<string, Record<string, ConfigValue>>
+export type PlanConfigs = Record<string, Record<string, JsonValue>>
 /** 单个配置文件的分组。 */
-export type ConfigGroup = Record<string, ConfigValue>
+export type ConfigGroup = Record<string, JsonValue>
 export type RoutineItem = { id: string; enabled: boolean }
 /** 计划槽位对应的上游「每周开始运行日」取值，用于补齐异象巡礼的显式覆写默认值。 */
 export const WEEKDAY_START: Record<string, string> = {
@@ -37,7 +38,7 @@ function cloneConfigs(configs: PlanConfigs): PlanConfigs {
 }
 
 /** 取某一天的覆写；槽位以星期、`ALL` 或 `DayN` 分组保存。 */
-export function planConfigs(config: Config, day: string): PlanConfigs {
+export function planConfigs(config: PluginPanelConfig, day: string): PlanConfigs {
   const key = config[day]?.Key
   if (!isObject(key)) return {}
   const configs = key.Configs
@@ -89,7 +90,7 @@ export function staminaValue(configs: PlanConfigs): string | undefined {
 }
 
 /** 材料序号列按任务类型映射到不同的原生字段。 */
-export function materialFieldName(kind: ConfigValue | undefined): string {
+export function materialFieldName(kind: JsonValue | undefined): string {
   if (kind === '异能升级材料') return '异能材料序号'
   if (kind === '空幕') return '空幕序号'
   return '弧盘材料序号'
@@ -191,7 +192,7 @@ export function setActivity(configs: PlanConfigs, choice: string): PlanConfigs {
 export function setTaskField(
   configs: PlanConfigs,
   field: string,
-  value: ConfigValue
+  value: JsonValue
 ): PlanConfigs {
   const task = activityOf(configs)
   if (!task) return configs
