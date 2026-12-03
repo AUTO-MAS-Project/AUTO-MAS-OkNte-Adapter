@@ -15,7 +15,11 @@ const panel = usePanel(props.panel)
 <template>
   <div class="oknte-page">
     <BasicInfoBlock :panel="panel" :extra-fields="['Id', 'Password']" />
-    <ConfigSourceBlock :panel="panel" />
+    <ConfigSourceBlock
+      :panel="panel"
+      :base-binding="{ group: 'Info', field: 'Base' }"
+      :quick-config-binding="{ group: 'Info', field: 'IfQuickConfig' }"
+    />
     <UserPanel :panel="panel" />
     <ScriptHooksBlock :panel="panel" />
     <NotifyBlock :panel="panel" />
