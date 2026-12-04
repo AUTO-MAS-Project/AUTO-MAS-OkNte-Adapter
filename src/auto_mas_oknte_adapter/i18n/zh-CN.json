@@ -212,5 +212,7 @@
   "plugins.oknte_adapter.panel.plan.weeklyInheritShort": "恢复继承",
   "plugins.oknte_adapter.panel.plan.detail": "详细",
   "plugins.oknte_adapter.panel.plan.detailTitle": "详细配置 · {day}",
-  "plugins.oknte_adapter.panel.plan.back": "返回总览"
+  "plugins.oknte_adapter.panel.plan.back": "返回总览",
+  "plugins.oknte_adapter.scripts.type.OkNte": "ok-nte脚本",
+  "plugins.oknte_adapter.scripts.create.typeDesc.OkNte": "异环 OK-NTE 自动化脚本"
 }
