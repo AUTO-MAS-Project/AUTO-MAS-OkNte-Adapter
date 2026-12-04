@@ -25,9 +25,6 @@ from auto_mas_core import DesktopSessionRunFields, ScriptEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
-    DeclarativeBlock,
-    HostBlock,
-    PluginBlock,
     UiVisibility,
     Virtual,
     collection,
@@ -116,12 +113,6 @@ class OkNteConfig(ScriptEntry):
     @ui_visibility("action.edit_native")
     def _edit_native_visibility(self) -> UiVisibility:
         return self.native_config_visibility()
-
-    ui_blocks = (
-        PluginBlock("script", fallback_groups=("Info", "Game", "Run", "Script")),
-        HostBlock("game_binding"),
-        DeclarativeBlock(("action",)),
-    )
 
     class GameFields(ConfigGroup):
         AccountSwitch: bool = Field(

@@ -6,8 +6,8 @@ import {
   DeleteOutlined,
   PlusOutlined,
 } from '@ant-design/icons-vue'
-import type { Panel } from './bridge'
-import type { JsonValue } from './configTypes'
+import type { translateEditorLabel } from '../../shared/editorLabels'
+import type { JsonValue } from '../../shared/configTypes'
 
 const props = withDefaults(
   defineProps<{
@@ -15,7 +15,7 @@ const props = withDefaults(
     options?: JsonValue[] | null
     allowDuplication?: boolean
     label: (value: JsonValue) => string
-    t: Panel['t']
+    t: (key: string, params?: Parameters<typeof translateEditorLabel>[2]) => string
     disabled?: boolean
   }>(),
   { disabled: false }

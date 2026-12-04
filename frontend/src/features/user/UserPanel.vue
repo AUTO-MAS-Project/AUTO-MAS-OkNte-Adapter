@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
-import { FolderOpenOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons-vue'
-import { SectionCard, SwitchTile } from '@auto-mas/ui'
-import { PanelRequestError, usePanel, type HostPluginPanelContext } from './bridge'
-import ConfigEditor, { type EditorDetail } from './ConfigEditor.vue'
-import { useEditorDraft } from './editorDraft'
+import { computed, provide, onMounted, ref, shallowRef, watch } from 'vue'
+import { HistoryOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons-vue'
+import { FieldLabelWithHint, SectionCard, SwitchTile } from '@auto-mas/ui'
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
+import { PanelRequestError, requestEditor } from '../../shared/editorRequests'
+import { translateEditorLabel } from '../../shared/editorLabels'
+import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
+import ConfigEditor from './ConfigEditor.vue'
+import type { EditorDetail } from './editorTypes'
+import { useEditorDraft } from '../../shared/editorDraft'
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
-const { t, config, disabled, working, error, status } = panel
+const config = panel.values
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(panel, key, params)
+const feedback = createOperationFeedback(panel.notify)
+provide(operationFeedbackKey, feedback)
+const { working, error, run, status } = feedback
+const fieldError = (group: string, field: string) => panel.fieldErrors.value[group + '.' + field]
+const disabled = computed(() => panel.locked.value || panel.busy.value || working.value)
+
+type PlanOption = { value: string; label: string }
 
 const draft = useEditorDraft()
 const { changes, invalid, hasInvalid } = draft
@@ -17,8 +29,13 @@ const taskIndex = ref(2)
 const exitOnFinish = ref(true)
 const preview = ref<string[]>([])
 const previewError = ref('')
+const plans = shallowRef<PlanOption[]>([])
+const plansError = ref('')
 const taskIndexes = Array.from({ length: 19 }, (_, index) => index + 1)
+
 const quickConfig = computed(() => config.value.Info?.IfQuickConfig !== false)
+const planMode = computed(() => String(config.value.Info?.PlanMode ?? 'Fixed'))
+const planBound = computed(() => planMode.value !== 'Fixed')
 const hasChanges = computed(() => Object.keys(changes.value).length > 0)
 const taskDirty = computed(
   () =>
@@ -31,6 +48,7 @@ const taskOptions = computed(() =>
     label: `${index} · ${t('user.tasks.' + index)}`,
   }))
 )
+const canRestore = computed(() => panel.hasBackupTargets?.value === true)
 
 watch(
   [() => config.value.Task?.TaskIndex, () => config.value.Task?.ExitOnFinish],
@@ -46,11 +64,12 @@ watch(
   ([index, exit, ready], _, onCleanup) => {
     preview.value = []
     previewError.value = ''
-    if (!ready) return
+    // 计划表接管任务序号时，账号侧不再预览自身参数。
+    if (!ready || planBound.value) return
     let current = true
     const timer = window.setTimeout(async () => {
       try {
-        const reply = await panel.editor<{ argv: string[] }>('POST', '/task-preview', {
+        const reply = await requestEditor<{ argv: string[] }>(panel, 'POST', '/task-preview', {
           taskIndex: index,
           exitOnFinish: exit,
         })
@@ -68,26 +87,48 @@ watch(
 )
 
 function saveTask() {
-  return panel.run(async () => {
-    await panel.save([
+  return run(async () => {
+    const saved = await panel.saveConfig([
       { group: 'Task', field: 'TaskIndex', value: taskIndex.value },
       { group: 'Task', field: 'ExitOnFinish', value: exitOnFinish.value },
-    ])
-    panel.notify(t('common.saved'))
+    ], 'commit')
+    if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
+    panel.notify('success', t('common.saved'))
   })
 }
 
 type UserDetail = NonNullable<typeof detail.value>
-const list = () => panel.editor<UserDetail>('POST', '/configs/list')
+const list = () => requestEditor<UserDetail>(panel, 'POST', '/configs/list')
 
 function load() {
-  return panel.run(async () => {
+  return run(async () => {
     detail.value = await list()
   })
 }
 
+function loadPlans() {
+  return run(async () => {
+    plansError.value = ''
+    try {
+      plans.value = await requestEditor<PlanOption[]>(panel, 'GET', '/plans')
+    } catch (cause) {
+      plansError.value = cause instanceof Error ? cause.message : String(cause)
+    }
+  })
+}
+
+function savePlanMode(value: unknown) {
+  const next = String(value)
+  if (next === planMode.value) return Promise.resolve()
+  return run(async () => {
+    const saved = await panel.saveConfig([{ group: 'Info', field: 'PlanMode', value: next }], 'commit')
+    if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
+    panel.notify('success', t('common.saved'))
+  })
+}
+
 function saveConfigs() {
-  return panel.run(async () => {
+  return run(async () => {
     const discardSaved = (files: string[]) => {
       const saved = new Set(files.map(filename => filename.toLowerCase()))
       for (const filename of Object.keys(changes.value)) {
@@ -97,16 +138,20 @@ function saveConfigs() {
     }
     let updated: string[]
     try {
-      const result = await panel.editor<{ updatedFiles: string[] }>('PUT', '/configs', {
+      const result = await requestEditor<{ updatedFiles: string[] }>(panel, 'PUT', '/configs', {
         configs: changes.value,
       })
       updated = result.updatedFiles
     } catch (cause) {
-      if (!(cause instanceof PanelRequestError) || cause.status !== 500 || !cause.updatedFiles.length)
+      if (
+        !(cause instanceof PanelRequestError) ||
+        cause.status !== 500 ||
+        !cause.updatedFiles.length
+      )
         throw cause
       const names = discardSaved(cause.updatedFiles)
       status.value = t('user.partial', { files: cause.updatedFiles.join(', ') })
-      panel.notify(status.value, 'warning')
+      panel.notify('warning', status.value)
       try {
         const latest = await list()
         const replacements = new Map(latest.files.map(file => [file.filename.toLowerCase(), file]))
@@ -132,7 +177,7 @@ function saveConfigs() {
     }
 
     discardSaved(updated)
-    panel.notify(t('common.saved'))
+    panel.notify('success', t('common.saved'))
     detail.value = await list()
   })
 }
@@ -142,6 +187,7 @@ watch(quickConfig, enabled => {
 })
 
 onMounted(() => {
+  void loadPlans()
   if (quickConfig.value && !disabled.value) void load()
 })
 </script>
@@ -165,27 +211,76 @@ onMounted(() => {
       @close="status = ''"
     />
 
+    <SectionCard variant="plain" :title="t('user.plan')">
+      <a-row :gutter="24" align="middle">
+        <a-col :xs="24" :md="12">
+          <a-form-item
+            :validate-status="fieldError('Info', 'PlanMode') ? 'error' : undefined"
+            :help="fieldError('Info', 'PlanMode') || plansError || undefined"
+          >
+            <template #label>
+              <FieldLabelWithHint
+                :text="t('config.Info.PlanMode')"
+                :hint="t('user.planHint')"
+                variant="form"
+              />
+            </template>
+            <a-select
+              size="large"
+              :value="planMode"
+              :disabled="disabled"
+              style="width: 100%"
+              @change="savePlanMode"
+            >
+              <a-select-option value="Fixed">
+                {{ t('config.Info.PlanMode.options.Fixed') }}
+              </a-select-option>
+              <a-select-option v-for="plan in plans" :key="plan.value" :value="plan.value">
+                {{ plan.label }}
+              </a-select-option>
+            </a-select>
+          </a-form-item>
+        </a-col>
+      </a-row>
+      <a-alert v-if="planBound" type="info" show-icon :message="t('user.planPriority')" />
+    </SectionCard>
+
     <SectionCard variant="plain" :title="t('user.task')">
       <template #actions>
-        <a-button
-          type="primary"
-          :disabled="disabled || !taskDirty"
-          :loading="working"
-          @click="saveTask"
-        >
-          <template #icon><SaveOutlined /></template>
-          {{ t('user.saveTask') }}
-        </a-button>
+        <a-space wrap>
+          <a-button
+            v-if="canRestore"
+            size="small"
+            :disabled="disabled"
+            @click="panel.openRestoreModal?.()"
+          >
+            <template #icon><HistoryOutlined /></template>
+            {{ t('user.restore') }}
+          </a-button>
+          <a-button
+            type="primary"
+            :disabled="disabled || !taskDirty"
+            :loading="working"
+            @click="saveTask"
+          >
+            <template #icon><SaveOutlined /></template>
+            {{ t('user.saveTask') }}
+          </a-button>
+        </a-space>
       </template>
 
       <a-row :gutter="24" align="middle">
         <a-col :xs="24" :md="14">
           <a-form-item
-            :validate-status="panel.fieldError('Task', 'TaskIndex') ? 'error' : undefined"
-            :help="panel.fieldError('Task', 'TaskIndex')"
+            :validate-status="fieldError('Task', 'TaskIndex') ? 'error' : undefined"
+            :help="fieldError('Task', 'TaskIndex') || (planBound ? t('user.taskFromPlan') : '')"
           >
             <template #label>
-              <span class="oknte-form-label">{{ t('config.Task.TaskIndex') }}</span>
+              <FieldLabelWithHint
+                :text="t('config.Task.TaskIndex')"
+                :hint="t('user.taskIndexHint')"
+                variant="form"
+              />
             </template>
             <a-select
               size="large"
@@ -193,7 +288,7 @@ onMounted(() => {
               option-filter-prop="label"
               :value="taskIndex"
               :options="taskOptions"
-              :disabled="disabled"
+              :disabled="disabled || planBound"
               style="width: 100%"
               @change="(val: unknown) => { taskIndex = Number(val) }"
             />
@@ -202,9 +297,10 @@ onMounted(() => {
         <a-col :xs="24" :md="10">
           <SwitchTile
             :title="t('config.Task.ExitOnFinish')"
+            :description="t('user.exitOnFinishHint')"
             :checked="exitOnFinish"
             :disabled="disabled"
-            @change="(checked: boolean) => { exitOnFinish = checked }"
+            @update:checked="(checked: boolean) => { exitOnFinish = checked }"
           />
         </a-col>
       </a-row>
@@ -241,11 +337,11 @@ onMounted(() => {
 
       <template v-if="quickConfig">
         <div v-if="detail?.configPath" class="oknte-meta-path">
-          <FolderOpenOutlined aria-hidden="true" />
           <span>{{ detail.configPath }}</span>
         </div>
         <a-spin v-if="!detail && working" />
         <ConfigEditor
+          :disabled="disabled"
           v-if="detail"
           :panel="panel"
           :detail="detail"

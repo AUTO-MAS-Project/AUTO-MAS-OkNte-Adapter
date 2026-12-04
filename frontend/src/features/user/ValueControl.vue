@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { FolderOpenOutlined } from '@ant-design/icons-vue'
 import { SwitchTile } from '@auto-mas/ui'
-import type { Panel } from './bridge'
-import type { ConfigField, JsonValue } from './configTypes'
+import type { PluginPanelContext } from '@auto-mas/host'
+import { operationFeedbackKey } from '../../shared/operationFeedback'
+import { translateEditorLabel } from '../../shared/editorLabels'
+import type { ConfigField, JsonValue } from '../../shared/configTypes'
 import OrderedList from './OrderedList.vue'
 import RoutineItems from './RoutineItems.vue'
 
@@ -12,7 +14,7 @@ const props = withDefaults(
     field: ConfigField
     value?: JsonValue
     invalid?: string
-    panel: Panel
+    panel: PluginPanelContext
     labels: Record<string, string>
     disabled?: boolean
   }>(),
@@ -20,7 +22,10 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ change: [value: JsonValue]; invalid: [text?: string] }>()
 
-const t = props.panel.t
+const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(props.panel, key, params)
+const feedback = inject(operationFeedbackKey)
+if (!feedback) throw new Error('Missing OkNte operation feedback')
+const { run } = feedback
 const list = computed(() => props.field.type === 'list' || props.field.type === 'string_list')
 const multiple = computed(
   () =>
@@ -97,13 +102,13 @@ async function pick() {
       .map(pattern => (pattern === '*.*' ? '*' : pattern.replace(/^\*?\./, '')))
     return [{ name: match[1].trim() || group, extensions }]
   })
-  await props.panel.run(async () => {
-    const picked = await props.panel.pickPath(
-      spec?.selectorType ?? 'file',
-      String(props.value ?? '') || undefined,
-      filters?.length ? filters : undefined
-    )
-    if (picked) emit('change', picked)
+  await run(async () => {
+    const { path } = await props.panel.pickPath({
+      mode: spec?.selectorType ?? 'file',
+      defaultPath: String(props.value ?? '') || undefined,
+      filters: filters?.length ? filters : undefined,
+    })
+    if (path) emit('change', path)
   })
 }
 </script>
