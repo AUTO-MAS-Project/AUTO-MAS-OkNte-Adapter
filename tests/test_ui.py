@@ -193,7 +193,10 @@ async def test_three_editor_blocks_and_restore_targets(editor):
     user_ui = config_editor_context(user)
     assert user_ui.blocks is None
     assert user_ui.frontendSurfaces == {"user": user_mount}
-    assert user_ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     plan_ui = config_editor_context(plan)
     assert plan_ui.blocks is None
     assert plan_ui.frontendSurfaces == {"plan": plan_mount}
