@@ -188,6 +188,61 @@ _OKNTE_DAILY_ROUTINE_SUCCESS_RE = re.compile(
 _OKNTE_DAILY_ROUTINE_SKIPPED_RE = re.compile(
     r"DailyRoutineTask:info_set skipped\s*(?P<skipped>\[[^\r\n]*\])"
 )
+_OKNTE_DAILY_ROUTINE_FAILURE_RE = re.compile(
+    r"DailyRoutineTask:任务失败: (.+?)\s*$", re.MULTILINE
+)
+_OKNTE_DAILY_ROUTINE_SUMMARY_RE = re.compile(
+    r"DailyRoutineTask:info_set (success|failed|skipped)[ \t]+(\[[^\r\n]*\])(?=[ \t]*\r?$)",
+    re.MULTILINE,
+)
+
+
+def _oknte_cinema_only_failure_detail(log: str) -> str | None:
+    # 仅采信最后一个具备完整起止边界的日常批次，避免残缺日志或跨轮日志误判。
+    _, routine_start, after_start = log.rpartition("DailyRoutineTask:开始执行日常任务")
+    if not routine_start:
+        return None
+    routine_log, routine_end, trailing = after_start.partition(
+        "DailyRoutineTask:结束执行日常任务"
+    )
+    if not routine_end or "DailyRoutineTask:" in trailing:
+        return None
+
+    # 中断也会输出汇总，但只有正常收尾才输出「结束执行日常任务」。
+    summary = _OKNTE_DAILY_ROUTINE_SUMMARY_RE.findall(routine_log)
+    if [kind for kind, _ in summary] != ["success", "failed", "skipped"]:
+        return None
+
+    # 汇总会翻译节点名，逐项失败行用的是任务原名。
+    try:
+        failed = ast.literal_eval(summary[1][1])
+    except (SyntaxError, ValueError):
+        return None
+    if (
+        not isinstance(failed, list)
+        or len(failed) != 1
+        or not isinstance(failed[0], str)
+    ):
+        return None
+    if _OKNTE_DAILY_ROUTINE_FAILURE_RE.findall(routine_log) != ["影院约会"]:
+        return None
+
+    _, cinema_start, cinema_log = routine_log.rpartition(
+        "DailyRoutineTask:开始任务: 影院约会"
+    )
+    if not cinema_start:
+        return "OK-NTE 未提供具体的失败原因"
+    cinema_log = cinema_log.partition("DailyRoutineTask:开始任务: ")[0]
+    cinema_log = cinema_log.partition("DailyRoutineTask:任务失败: 影院约会")[0]
+    if "CinemaDateTask:影院约会准备失败, 重试已用尽" in cinema_log:
+        return "约会准备失败，OK-NTE 已用尽内部重试"
+    if "CinemaDateTask:left_click fallback_target" in cinema_log:
+        return "已尝试备用角色，约会结果未确认"
+    if re.search(r"CinemaDateTask:找到目标 [^\r\n]* 但不可用", cinema_log):
+        return "指定的约会角色当前不可选"
+    if "CinemaDateTask:未找到任何可选目标" in cinema_log:
+        return "未识别到可选约会角色"
+    return "OK-NTE 未提供具体的失败原因"
 
 
 def _parse_oknte_info_list(raw: str) -> list[str]:
@@ -252,7 +307,7 @@ def _oknte_daily_task_success_error(
             task_start = start.group(1)
             task_lines = []
             continue
-        failure = re.search(r"DailyRoutineTask:任务失败: (.+?)\s*$", line)
+        failure = _OKNTE_DAILY_ROUTINE_FAILURE_RE.search(line)
         if failure:
             name = failure.group(1)
             segment = "\n".join(task_lines)
@@ -339,6 +394,7 @@ class AutoProxyTask(AutoProxyWorker):
         self.curdate = ""
         self.user_run_result_persisted = False
         self.daily_activity_required = True
+        self._cinema_only_failure = False
         # final_task 第一行就读取 run_complete；prepare() 中途抛错也会进入收尾，
         # 因此必须在此初始化，否则收尾变成 AttributeError 并跳过进程清理。
         self.run_complete = False
@@ -1432,7 +1488,11 @@ class AutoProxyTask(AutoProxyWorker):
                 await Notify.send_notice(
                     LocalNotice(
                         title="OK-NTE 自动代理出现异常！",
-                        message=f"账号 {self.cur_user_item.name} 的自动代理出现一次异常",
+                        message=(
+                            f"账号 {self.cur_user_item.name}：{self.cur_user_log.status}"
+                            if self._cinema_only_failure
+                            else f"账号 {self.cur_user_item.name} 的自动代理出现一次异常"
+                        ),
                         ticker=f"{self.cur_user_item.name}的自动代理出现异常",
                         duration_seconds=3,
                     )
@@ -1441,6 +1501,8 @@ class AutoProxyTask(AutoProxyWorker):
                 pass
             if self.script_config.Script.UpdateConfigMode in ("Failure", "Always"):
                 await self.update_config()
+            if self._cinema_only_failure:
+                break
             if i + 1 < run_limit:
                 await self.script_info.append_log(
                     f"\n将在稍后重试 ({i + 1}/{run_limit})"
@@ -1482,6 +1544,7 @@ class AutoProxyTask(AutoProxyWorker):
 
         log_status = "OK-NTE 正常运行中"
         user_item_status: str | None = None
+        self._cinema_only_failure = False
 
         hit = match_log_signs(log, self.log_signs)
         key = hit.key if hit else ""
@@ -1493,21 +1556,38 @@ class AutoProxyTask(AutoProxyWorker):
                 log_status = f"OK-NTE：{hit.text}"
                 user_item_status = "异常"
             else:
-                daily_task_error = (
-                    _oknte_daily_task_success_error(
-                        log,
-                        daily_activity_required=self.daily_activity_required,
-                    )
+                cinema_detail = (
+                    _oknte_cinema_only_failure_detail(log)
                     if self.task_index == _OKNTE_DAILY_TASK_INDEX
                     else None
                 )
-                if daily_task_error:
+                if cinema_detail is not None:
+                    self._cinema_only_failure = True
+                    key = "daily_result_failed"
+                    log_status = f"仅影院约会失败，已停止整轮重试（{cinema_detail}）"
+                    user_item_status = "异常"
+                elif self.task_index == _OKNTE_DAILY_TASK_INDEX and (
+                    daily_task_error := _oknte_daily_task_success_error(
+                        log, daily_activity_required=self.daily_activity_required
+                    )
+                ):
                     key = "daily_result_failed"
                     log_status = daily_task_error
                     user_item_status = "异常"
                 else:
                     log_status = "Success!"
                     user_item_status = "完成"
+        elif (
+            not self.exit_on_finish
+            and self.task_index == _OKNTE_DAILY_TASK_INDEX
+            and (cinema_detail := _oknte_cinema_only_failure_detail(log)) is not None
+        ):
+            # 关闭任务后退出时上游不会打印 Exiting Game and App!，
+            # 以完整起止边界的日常汇总作为终态，避免等到日志超时再整轮重试。
+            self._cinema_only_failure = True
+            key = "daily_result_failed"
+            log_status = f"仅影院约会失败，已停止整轮重试（{cinema_detail}）"
+            user_item_status = "异常"
         elif not await self.oknte_process_manager.is_running():
             log_status, key = "OK-NTE 在完成任务前退出", "process_exit"
             user_item_status = "异常"

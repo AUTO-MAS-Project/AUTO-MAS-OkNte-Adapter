@@ -62,6 +62,221 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    (
+        "start",
+        "success",
+        "failed",
+        "end",
+        "trailing",
+        "exit_on_finish",
+        "terminal_log",
+        "cinema_logs",
+        "attempts",
+        "expected_detail",
+    ),
+    [
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            1,
+            "约会准备失败，OK-NTE 已用尽内部重试",
+            id="cinema-only",
+        ),
+        pytest.param(
+            True,
+            "[]",
+            "['Cinema Date']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            1,
+            "约会准备失败，OK-NTE 已用尽内部重试",
+            id="localized-summary-without-claim",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "",
+            False,
+            "",
+            [
+                "CinemaDateTask:找到目标 娜娜莉 但不可用\n",
+                "CinemaDateTask:未找到任何可选目标，结束任务\n",
+            ],
+            1,
+            "指定的约会角色当前不可选",
+            id="exit-off-and-unavailable-target-priority",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会', '喷泉签到']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            2,
+            None,
+            id="another-failure",
+        ),
+        pytest.param(
+            False,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            2,
+            None,
+            id="missing-start",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            False,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            2,
+            None,
+            id="missing-end",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "DailyRoutineTask:开始任务: 喷泉签到\n",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            2,
+            None,
+            id="trailing-routine-log",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\nResolution Error",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            2,
+            None,
+            id="fatal-log",
+        ),
+    ],
+)
+async def test_daily_retry_uses_complete_cinema_failure_summary(
+    tmp_path,
+    monkeypatch,
+    start,
+    success,
+    failed,
+    end,
+    trailing,
+    exit_on_finish,
+    terminal_log,
+    cinema_logs,
+    attempts,
+    expected_detail,
+):
+    _root, script, user = await create_runtime_tree(user_id=str(uuid.uuid4()))
+    log_path = tmp_path / "ok-script.log"
+    log_path.touch()
+    config = await activate_config(
+        OkNteConfig(
+            Info={"RootPath": tmp_path},
+            Game={"Enabled": False},
+            Run={"RunTimesLimit": 2},
+            Script={
+                "ScriptPath": log_path,
+                "LogPath": log_path,
+                "ConfigPath": tmp_path,
+            },
+        )
+    )
+    account = await activate_config(
+        OkNteUserConfig(
+            Task={"TaskIndex": "2", "ExitOnFinish": exit_on_finish},
+            Notify={"PushLogMode": "关闭"},
+        )
+    )
+    proxy = build_worker(AutoProxyTask, script, user, config, account)
+    assert await proxy.check() is None
+    await proxy.prepare()
+
+    lines = []
+    if start:
+        lines.append("DailyRoutineTask:开始执行日常任务\n")
+    lines.append("DailyRoutineTask:开始任务: 影院约会\n")
+    lines.extend(cinema_logs)
+    lines.extend(
+        [
+            "DailyRoutineTask:任务失败: 影院约会\n",
+            f"DailyRoutineTask:info_set success {success}\n",
+            f"DailyRoutineTask:info_set failed {failed}\n",
+            "DailyRoutineTask:info_set skipped []\n",
+        ]
+    )
+    if end:
+        lines.append("DailyRoutineTask:结束执行日常任务\n")
+    if trailing:
+        lines.append(trailing)
+    if terminal_log:
+        lines.append(terminal_log)
+
+    async def deliver_log(*args, **kwargs):
+        asyncio.get_running_loop().call_soon(
+            lambda: asyncio.create_task(proxy.check_log(lines, proxy.log_start_time))
+        )
+
+    startup = AsyncMock()
+    monkeypatch.setattr(proxy.oknte_process_manager, "open_oknte", startup)
+    monkeypatch.setattr(proxy.log_monitor, "start_monitor_file", deliver_log)
+    monkeypatch.setattr(proxy.log_monitor, "stop", AsyncMock())
+    monkeypatch.setattr(
+        proxy, "watch_game_maintenance", AsyncMock(side_effect=asyncio.CancelledError)
+    )
+    monkeypatch.setattr(proxy, "set_oknte", AsyncMock())
+    monkeypatch.setattr(proxy, "run_user_scripts_before", AsyncMock())
+    cleanup = AsyncMock()
+    monkeypatch.setattr(proxy, "kill_managed_process", cleanup)
+    notice = AsyncMock()
+    monkeypatch.setattr(Notify, "send_notice", notice)
+    monkeypatch.setattr(proxy_module.asyncio, "sleep", AsyncMock())
+
+    await proxy._run_attempts()
+
+    assert startup.await_count == attempts
+    assert cleanup.await_count == attempts
+    assert user.status == "异常"
+    if attempts == 1:
+        assert proxy.cur_user_log.status == (
+            f"仅影院约会失败，已停止整轮重试（{expected_detail}）"
+        )
+        assert proxy.cur_user_log.status in notice.await_args.args[0].message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("run_limit", "stopped", "attempts"),
     [
         pytest.param(1, True, 1, id="crash"),
