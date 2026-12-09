@@ -73,6 +73,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         self.script_config_path: Path | None = None
         self.game_manager: ClientProcess | None = None
         self.had_original_script_config = False
+        self._prepared = False
         self._snapshot_prepared = False
         self._config_handoff_blocked = False
         self.plan_locks: list[tuple[OkNtePlanConfig, object]] = []
@@ -171,6 +172,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             archive_native_backup(
                 self.script_config_path, script_config.Script.ConfigPathMode
             )
+        self._prepared = True
 
     def build_worker(
         self, user: TaskUserItem, config: OkNteUserConfig | None
@@ -329,8 +331,12 @@ class OkNteExpander(UserExpander[OkNteConfig]):
 
     @property
     def all_users_maintenance_skipped(self) -> bool:
-        return bool(self._proxy_tasks) and all(
-            task.maintenance_skipped for task in self._proxy_tasks.values()
+        users = list(self.script_info.users.values())
+        return bool(users) and all(
+            user.status == "跳过"
+            and (worker := self._proxy_tasks.get(user.uid)) is not None
+            and worker.maintenance_skipped
+            for user in users
         )
 
     async def finish(self) -> None:
@@ -338,7 +344,18 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             await self._restore_script_config_from_temp()
             if self.task_info.mode == TaskMode.AUTO_PROXY:
                 await config_manager.flush()
-                await self._push_proxy_report()
+                users = list(self.script_info.users.values())
+                if (
+                    self._prepared
+                    and users
+                    and (
+                        self._proxy_tasks
+                        or any(
+                            user.status in ("完成", "跳过", "异常") for user in users
+                        )
+                    )
+                ):
+                    await self._push_proxy_report()
         finally:
             for plan, ticket in reversed(self.plan_locks):
                 await plan.unlock(ticket)
@@ -374,22 +391,26 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             f"{self.script_info.name or '空白'}的{mode_zh}任务报告"
         )
         end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        summary_text = (
-            f"任务开始时间：{self.begin_time}\n"
-            f"任务结束时间：{end_time}\n"
-            f"完成：{completed}，跳过：{skipped}，未完成：{uncompleted}"
-        )
-        if user_result_text:
-            summary_text = f"{summary_text}\n\n{user_result_text}"
         try:
             if self.all_users_maintenance_skipped:
                 await push_maintenance_notice(
                     message=self.maintenance_message, task_info=self.task_info
                 )
             else:
+                report = TaskResultReport.from_message(
+                    {
+                        "title": f"{mode_zh}任务报告",
+                        "script_name": self.script_info.name or "空白",
+                        "start_time": self.begin_time,
+                        "end_time": end_time,
+                        "completed_count": completed,
+                        "uncompleted_count": uncompleted,
+                        "result": user_result_text or self.script_info.result,
+                    }
+                )
                 await Notify.push_proxy_result(
                     title=title,
-                    report=TaskResultReport.from_message(summary_text),
+                    report=report,
                     task_info=self.task_info,
                 )
         except Exception as exc:
@@ -425,11 +446,13 @@ class OkNteExpander(UserExpander[OkNteConfig]):
                 details = _node_report.render_aggregate_push_log(entries)
             else:
                 details = _node_report.render_scatter_push_log(entries)
+            detail_lines = tuple(details)
+            user.set_completion_details(detail_lines)
             report_rows.append(
                 UserReportText(
                     name=user.name,
                     result=user.result,
-                    detail_lines=tuple(details),
+                    detail_lines=detail_lines,
                 )
             )
         return _node_report.render_user_result_text(report_rows)

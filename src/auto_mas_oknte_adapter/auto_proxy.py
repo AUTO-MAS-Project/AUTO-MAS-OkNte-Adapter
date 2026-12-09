@@ -445,16 +445,10 @@ class AutoProxyTask(AutoProxyWorker):
                 >= self.script_config.Run.ProxyTimesLimit
             )
         ):
-            self._skipped_before_run = True
-            await self.cur_user_item.set_state(
-                status="跳过", result="今日代理次数已达上限, 跳过该账号"
-            )
+            await self._skip_before_run("今日代理次数已达上限, 跳过该账号")
             return None
         if self.cur_user_config.Info.RemainedDay == 0:
-            self._skipped_before_run = True
-            await self.cur_user_item.set_state(
-                status="跳过", result="账号剩余天数为 0, 跳过该账号"
-            )
+            await self._skip_before_run("账号剩余天数为 0, 跳过该账号")
             return None
 
         # 原生来源不做任何下发，脚本原生配置就是本次运行的全部配置来源：缺失时
@@ -489,6 +483,14 @@ class AutoProxyTask(AutoProxyWorker):
         except ValueError as exc:
             return str(exc)
         return None
+
+    async def _skip_before_run(self, reason: str) -> None:
+        self._skipped_before_run = True
+        await self.cur_user_item.add_log_record(
+            datetime.now().astimezone(),
+            LogRecord(status=reason, content=[f"{reason}\n"]),
+        )
+        await self.cur_user_item.set_state(status="跳过")
 
     async def prepare(self):
         if self._skipped_before_run:

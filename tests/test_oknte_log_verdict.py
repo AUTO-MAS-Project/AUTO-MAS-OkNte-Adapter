@@ -5,7 +5,9 @@ from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
-from app.core import Notify
+from app.core import Notify, Publisher
+from app.core.ws import protocol
+from app.models.notification.report import TaskResultReport
 from app.models.task import LogRecord
 from app.task.history_core import TaskHistorySession
 from app.utils import process
@@ -459,13 +461,39 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
     )
     monkeypatch.setattr(expander.history, "save_user_history", AsyncMock())
     monkeypatch.setattr(Notify, "push_statistics_report", AsyncMock())
-    monkeypatch.setattr(Notify, "push_proxy_result", AsyncMock())
+    push_result = AsyncMock()
+    publish = AsyncMock()
+    monkeypatch.setattr(Notify, "push_proxy_result", push_result)
+    monkeypatch.setattr(Publisher, "send", publish)
 
+    started = datetime.now().replace(microsecond=0)
     await expander.run()
 
     assert expander.error is None
     assert user.status == "异常"
     assert "上一账号" not in script.log
+    push_result.assert_awaited_once()
+    assert push_result.await_args.kwargs["task_info"] is root
+    report = push_result.await_args.kwargs["report"]
+    assert isinstance(report, TaskResultReport)
+    assert report.start_time == expander.begin_time
+    assert started <= datetime.fromisoformat(report.start_time)
+    assert report.start_time <= report.end_time
+    assert datetime.fromisoformat(report.end_time) <= datetime.now()
+    assert report.completed_count == 0
+    assert report.uncompleted_count == 1
+    assert report.template_fields == {
+        "title": "自动代理任务报告",
+        "script_name": script.name,
+    }
+    assert user.name in report.result
+    assert user.result in report.result
+    assert "❌ 失败: 委托" in report.result
+    assert not any(
+        call.kwargs.get("type") == protocol.TASK_NOTICE
+        and call.kwargs["data"].level == "error"
+        for call in publish.await_args_list
+    )
     if mode == "汇总":
         assert script.log.splitlines()[-4:] == [
             "✅ 成功: 周本",
@@ -473,6 +501,7 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
             "❌ 失败: 委托",
             "⚡ 剩余体力: 60",
         ]
+        assert user._completion_details == tuple(script.log.splitlines()[-4:])
     else:
         details = script.log.splitlines()[-5:]
         assert all(re.match(r"\d{2}:\d{2} - ", line) for line in details)
@@ -483,3 +512,4 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
             "⏭ 跳过: 清扫",
             "⚡ 剩余体力: 60",
         ]
+        assert user._completion_details == tuple(details)
