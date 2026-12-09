@@ -238,7 +238,7 @@ def _oknte_cinema_only_failure(log: str) -> tuple[str, bool] | None:
     if "CinemaDateTask:影院约会准备失败, 重试已用尽" in cinema_log:
         return ("约会准备失败，OK-NTE 已用尽内部重试", False)
     if "CinemaDateTask:left_click fallback_target" in cinema_log:
-        return ("已尝试备用角色，约会结果未确认", True)
+        return ("已尝试备用角色，约会结果未确认", False)
     if re.search(r"CinemaDateTask:找到目标 [^\r\n]* 但不可用", cinema_log):
         return ("指定的约会角色当前不可选", True)
     if "CinemaDateTask:未找到任何可选目标" in cinema_log:
