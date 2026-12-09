@@ -72,7 +72,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
         "terminal_log",
         "cinema_logs",
         "attempts",
-        "expected_detail",
+        "expected_status",
     ),
     [
         pytest.param(
@@ -83,10 +83,10 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "",
             True,
             "Successfully Executed Task, Exiting Game and App!\n",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             1,
-            "约会准备失败，OK-NTE 已用尽内部重试",
-            id="cinema-only",
+            "仅影院约会失败，已停止整轮重试（未识别到可选约会角色）",
+            id="cinema-only-no-target",
         ),
         pytest.param(
             True,
@@ -96,10 +96,10 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "",
             True,
             "Successfully Executed Task, Exiting Game and App!\n",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:left_click fallback_target (100, 100)\n"],
             1,
-            "约会准备失败，OK-NTE 已用尽内部重试",
-            id="localized-summary-without-claim",
+            "仅影院约会失败，已停止整轮重试（已尝试备用角色，约会结果未确认）",
+            id="localized-summary-without-claim-fallback",
         ),
         pytest.param(
             True,
@@ -114,8 +114,34 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
                 "CinemaDateTask:未找到任何可选目标，结束任务\n",
             ],
             1,
-            "指定的约会角色当前不可选",
+            "仅影院约会失败，已停止整轮重试（指定的约会角色当前不可选）",
             id="exit-off-and-unavailable-target-priority",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            2,
+            "OK-NTE 日常任务失败: 影院约会（约会准备失败，OK-NTE 已用尽内部重试）",
+            id="prepare-timeout-keeps-retrying",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            [],
+            2,
+            "OK-NTE 日常任务失败: 影院约会（OK-NTE 未提供具体的失败原因）",
+            id="unknown-reason-keeps-retrying",
         ),
         pytest.param(
             True,
@@ -125,7 +151,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "",
             True,
             "Successfully Executed Task, Exiting Game and App!\n",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
             None,
             id="another-failure",
@@ -138,7 +164,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "",
             True,
             "Successfully Executed Task, Exiting Game and App!\n",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
             None,
             id="missing-start",
@@ -151,7 +177,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "",
             True,
             "Successfully Executed Task, Exiting Game and App!\n",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
             None,
             id="missing-end",
@@ -164,7 +190,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "DailyRoutineTask:开始任务: 喷泉签到\n",
             True,
             "Successfully Executed Task, Exiting Game and App!\n",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
             None,
             id="trailing-routine-log",
@@ -177,7 +203,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "",
             True,
             "Successfully Executed Task, Exiting Game and App!\nResolution Error",
-            ["CinemaDateTask:影院约会准备失败, 重试已用尽\n"],
+            ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
             None,
             id="fatal-log",
@@ -196,7 +222,7 @@ async def test_daily_retry_uses_complete_cinema_failure_summary(
     terminal_log,
     cinema_logs,
     attempts,
-    expected_detail,
+    expected_status,
 ):
     _root, script, user = await create_runtime_tree(user_id=str(uuid.uuid4()))
     log_path = tmp_path / "ok-script.log"
@@ -268,10 +294,9 @@ async def test_daily_retry_uses_complete_cinema_failure_summary(
     assert startup.await_count == attempts
     assert cleanup.await_count == attempts
     assert user.status == "异常"
+    if expected_status is not None:
+        assert proxy.cur_user_log.status == expected_status
     if attempts == 1:
-        assert proxy.cur_user_log.status == (
-            f"仅影院约会失败，已停止整轮重试（{expected_detail}）"
-        )
         assert proxy.cur_user_log.status in notice.await_args.args[0].message
 
 
