@@ -31,6 +31,24 @@ jobs:
         run: |
           python -m pip install build==1.6.1
           python -m build --wheel --outdir dist
+      - name: 检出固定宿主以验证调度报告
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: AUTO-MAS-Project/AUTO-MAS
+          ref: bff17d2acd327e995ba159ab21adf62602adb77d
+          path: test-host
+          persist-credentials: false
+      - name: 验证 wheel 的调度报告保留任务结果和剩余体力
+        if: github.event_name == 'pull_request'
+        env:
+          AUTO_MAS_ENV: development
+          AUTO_MAS_HOST_SOURCE: ${{ github.workspace }}/test-host
+          AUTO_MAS_ADAPTER_SITE: ${{ runner.temp }}/oknte-adapter-site
+        run: |
+          python -m pip install -r test-host/plugins/auto_mas_core/host-dependencies.txt pytest==9.1.1 pytest-asyncio==1.4.0
+          python -m pip install --target "$AUTO_MAS_ADAPTER_SITE" --no-deps dist/*.whl
+          python -m pytest -q tests/test_oknte_log_verdict.py::test_final_report_keeps_real_failures_and_reconciles_stamina
       - name: 上传待合规检查的 wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
