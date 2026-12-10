@@ -311,31 +311,10 @@ _OKNTE_DAILY_NAME_ALIASES: dict[str, str] = {
     )
     for alias in aliases
 }
-_OKNTE_DAILY_CLAIM_OTHER_ERROR_MARKERS = (
-    "领取失败:",
-    "领取失败：",
-    "无法找到邮件面板",
-    "无法找到环期任务面板",
-    "DailyClaimTask error",
-)
 
 
 def _oknte_daily_name(name: str) -> str:
     return _OKNTE_DAILY_NAME_ALIASES.get(name, name)
-
-
-def _is_oknte_claim_no_reward_only(lines: list[str]) -> bool:
-    """确认日常领取段内仅因活跃度无奖励失败，未夹杂邮件/环期等其他领取错误。"""
-    has_no_reward = False
-    for line in lines:
-        if _push_log.DAILY_CLAIM_NO_REWARD in line:
-            has_no_reward = True
-            continue
-        if any(
-            marker in line for marker in _OKNTE_DAILY_CLAIM_OTHER_ERROR_MARKERS
-        ) or re.search(r"\bERROR\b", line):
-            return False
-    return has_no_reward
 
 
 def _parse_oknte_daily_summary(raw: str) -> list[str] | None:
@@ -373,25 +352,35 @@ def _parse_oknte_info_list(raw: str) -> list[str]:
     ]
 
 
-def _oknte_daily_activity_enabled(config_dir: Path) -> bool:
+def _oknte_daily_requirements(config_dir: Path) -> tuple[bool, bool]:
+    """读取旧版每日活跃度和新版日常领取是否必做。"""
     routine_path = config_dir / DAILY_ROUTINE_TASK_FILE
     if routine_path.is_file():
         try:
             data = json.loads(
                 routine_path.read_text(encoding="utf-8").removeprefix("\ufeff")
             )
-        except Exception:
-            return True
+        except (OSError, ValueError):
+            return True, True
 
         items = data.get("Routine Items") if isinstance(data, dict) else None
         if isinstance(items, list):
-            return any(
+            activity_required = any(
                 isinstance(item, dict)
                 and item.get("id") in _OKNTE_DAILY_ROUTINE_ACTIVITY_IDS
                 and bool(item.get("enabled"))
                 for item in items
             )
-        return True
+            claim_required = next(
+                (
+                    bool(item.get("enabled"))
+                    for item in items
+                    if isinstance(item, dict) and item.get("id") == "daily_claim"
+                ),
+                True,
+            )
+            return activity_required, claim_required
+        return True, True
 
     legacy_path = config_dir / LEGACY_DAILY_TASK_FILE
     if legacy_path.is_file():
@@ -399,16 +388,16 @@ def _oknte_daily_activity_enabled(config_dir: Path) -> bool:
             data = json.loads(
                 legacy_path.read_text(encoding="utf-8").removeprefix("\ufeff")
             )
-        except Exception:
-            return True
+        except (OSError, ValueError):
+            return True, True
         if isinstance(data, dict) and _OKNTE_DAILY_LEGACY_ACTIVITY_KEY in data:
-            return bool(data[_OKNTE_DAILY_LEGACY_ACTIVITY_KEY])
+            return bool(data[_OKNTE_DAILY_LEGACY_ACTIVITY_KEY]), True
 
-    return True
+    return True, True
 
 
 def _analyze_oknte_daily_log(
-    log: str, *, daily_activity_required: bool
+    log: str, *, daily_activity_required: bool, daily_claim_required: bool = True
 ) -> _OkNteDailyResult:
     # 取最后一轮。结束后若出现新的任务或汇总事件，切到残留轮次；
     # 普通日常尾行只禁用影院停重试，不丢弃已闭合轮次的成败结果。
@@ -435,26 +424,19 @@ def _analyze_oknte_daily_log(
     cinema_segments: list[str | None] = []
     task_start = None
     task_lines: list[str] = []
-    has_task_start = False
-    claim_no_reward = False
+    claim_completed = False
     limits = {"异象追猎": 60, "异象界域": 40}
 
     for line in log.splitlines():
         summary = _OKNTE_DAILY_ROUTINE_SUMMARY_RE.search(line)
         task_event = _OKNTE_DAILY_ROUTINE_TASK_RE.search(line)
         if summary:
-            if (
-                task_start in _push_log.DAILY_CLAIM_NODES
-                and _is_oknte_claim_no_reward_only(task_lines)
-            ):
-                claim_no_reward = True
             kind, raw = summary.groups()
             summaries.append((kind, _parse_oknte_daily_summary(raw or "")))
         elif task_event:
             event, raw_name = task_event.groups()
             name = _oknte_daily_name(raw_name)
             if event == "开始任务":
-                has_task_start = True
                 task_start = name
                 task_lines = []
                 continue
@@ -470,26 +452,14 @@ def _analyze_oknte_daily_log(
                     and bool(stamina)
                     and 0 < int(stamina[-1]) < limit
                 )
-                claimed = (
-                    name in _push_log.DAILY_CLAIM_NODES
-                    and task_start in _push_log.DAILY_CLAIM_NODES
-                    and _is_oknte_claim_no_reward_only(task_lines)
-                )
                 if insufficient:
                     stamina_exempt.add(name)
-                if claimed:
-                    claim_no_reward = True
-                if not insufficient and not claimed:
+                else:
                     failures.setdefault(name, None)
                 if name == "影院约会":
                     cinema_segments.append(segment if name == task_start else None)
-            elif (
-                event == "任务完成"
-                and name in _push_log.DAILY_CLAIM_NODES
-                and task_start in _push_log.DAILY_CLAIM_NODES
-                and _is_oknte_claim_no_reward_only(task_lines)
-            ):
-                claim_no_reward = True
+            elif event == "任务完成" and name == "日常领取":
+                claim_completed = True
         else:
             if task_start is not None:
                 task_lines.append(line)
@@ -497,11 +467,6 @@ def _analyze_oknte_daily_log(
 
         task_start = None
         task_lines = []
-
-    if task_start in _push_log.DAILY_CLAIM_NODES and _is_oknte_claim_no_reward_only(
-        task_lines
-    ):
-        claim_no_reward = True
 
     failed_summaries = [items for kind, items in summaries if kind == "failed"]
     for items in failed_summaries:
@@ -512,7 +477,7 @@ def _analyze_oknte_daily_log(
     summary_failed = failed_summaries[0] if len(failed_summaries) == 1 else None
 
     # 影院停重试仅在完整轮次内恰好有一条带匹配开始段的影院失败，且其余失败项均为
-    # 明确体力不足豁免时生效；「无法找到活跃度奖励领取框」等旧版兼容豁免不参与停重试。
+    # 明确体力不足豁免时生效。
     if (
         list(failures) == ["影院约会"]
         and recorded_failures <= {"影院约会", *stamina_exempt}
@@ -538,18 +503,22 @@ def _analyze_oknte_daily_log(
             names.append("影院约会")
         return _OkNteDailyResult(f"OK-NTE 日常任务失败: {'、'.join(names)}")
 
-    # 旧日志没有任务段时，在当前轮次范围内查找无奖励提示。
-    if not has_task_start:
-        claim_no_reward = _is_oknte_claim_no_reward_only(log.splitlines())
     if routine_start:
         claim_lists = [
             items for kind, items in summaries if kind != "failed" and items is not None
         ]
         if not complete and (not claim_lists or "DailyRoutineTask error" in log):
             return _OkNteDailyResult("OK-NTE 日常任务未确认正常结束")
-        if claim_no_reward or any("日常领取" in items for items in claim_lists):
+        if (
+            claim_completed
+            or any("日常领取" in items for items in claim_lists)
+            or (complete and not daily_claim_required)
+        ):
             return _OkNteDailyResult()
         return _OkNteDailyResult("OK-NTE 日常任务未完成日常领取")
+
+    if claim_completed:
+        return _OkNteDailyResult()
 
     routine_success = _OKNTE_DAILY_ROUTINE_SUCCESS_RE.findall(log)
     if routine_success:
@@ -557,7 +526,7 @@ def _analyze_oknte_daily_log(
         skipped = _OKNTE_DAILY_ROUTINE_SKIPPED_RE.findall(log)
         if skipped:
             claim_lists.append(_parse_oknte_info_list(skipped[-1]))
-        if claim_no_reward or any(
+        if any(
             _oknte_daily_name(name) in _push_log.DAILY_CLAIM_NODES
             for items in claim_lists
             for name in items
@@ -614,6 +583,7 @@ class AutoProxyTask(AutoProxyWorker):
         self.curdate = ""
         self.user_run_result_persisted = False
         self.daily_activity_required = True
+        self.daily_claim_required = True
         self._stop_daily_retry = False
         # final_task 第一行就读取 run_complete；prepare() 中途抛错也会进入收尾，
         # 因此必须在此初始化，否则收尾变成 AttributeError 并跳过进程清理。
@@ -1010,7 +980,9 @@ class AutoProxyTask(AutoProxyWorker):
                     }
                     plan_key = plan_key.model_copy(update={"Configs": filtered_configs})
                 apply_plan(target_dir, plan_key)
-            self.daily_activity_required = _oknte_daily_activity_enabled(target_dir)
+            self.daily_activity_required, self.daily_claim_required = (
+                _oknte_daily_requirements(target_dir)
+            )
             publish_staged_config(
                 staged,
                 live,
@@ -1791,7 +1763,9 @@ class AutoProxyTask(AutoProxyWorker):
             or (not hit and not self.exit_on_finish)
         ):
             daily_result = _analyze_oknte_daily_log(
-                log, daily_activity_required=self.daily_activity_required
+                log,
+                daily_activity_required=self.daily_activity_required,
+                daily_claim_required=self.daily_claim_required,
             )
 
         if key in _OKNTE_BUILTIN_FATAL:
