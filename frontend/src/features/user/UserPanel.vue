@@ -7,8 +7,15 @@ import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { PanelRequestError, requestEditor } from '../../shared/editorRequests'
 import { translateEditorLabel } from '../../shared/editorLabels'
 import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
+import type { JsonValue } from '../../shared/configTypes'
 import ConfigEditor from './ConfigEditor.vue'
 import type { EditorDetail } from './editorTypes'
+import {
+  accountDraftKey,
+  clearPendingAccountDraft,
+  readPendingAccountDraft,
+  writePendingAccountDraft,
+} from './pendingAccountDrafts'
 import { useEditorDraft } from '../../shared/editorDraft'
 
 const props = defineProps<{ panel: PluginPanelContext }>()
@@ -26,6 +33,7 @@ type PlanOption = { value: string; label: string }
 
 const draft = useEditorDraft()
 const { changes, invalid, hasInvalid } = draft
+const draftKey = accountDraftKey(panel.target)
 const detail = shallowRef<EditorDetail & { configPath: string | null }>()
 const taskIndex = ref(2)
 const exitOnFinish = ref(true)
@@ -108,19 +116,44 @@ const list = () => requestEditor<UserDetail>(panel, 'POST', '/configs/list')
 
 let refreshing = false
 
-function refreshConfigs() {
-  if (refreshing) return Promise.resolve()
+function syncPendingDraft() {
+  writePendingAccountDraft(draftKey, {
+    changes: changes.value,
+    invalid: invalid.value,
+    failed: saveFailed.value,
+  })
+}
+
+async function refreshConfigs(restorePending = false) {
+  if (refreshing) return
   refreshing = true
-  return run(async () => {
+  let shouldResumeSave = false
+  await run(async () => {
     try {
       const latest = await list()
-      draft.reset()
-      saveFailed.value = false
+      if (unmounted) return
+      const pending = restorePending ? readPendingAccountDraft(draftKey) : undefined
+      if (pending) {
+        changes.value = pending.changes
+        invalid.value = pending.invalid
+        saveFailed.value = pending.failed
+        shouldResumeSave = !pending.failed && Object.keys(pending.changes).length > 0
+      } else {
+        draft.reset()
+        saveFailed.value = false
+        clearPendingAccountDraft(draftKey)
+      }
       detail.value = latest
+    } catch (cause) {
+      if (unmounted) return
+      throw cause
     } finally {
       refreshing = false
     }
   })
+  if (shouldResumeSave && !unmounted && !hasInvalid.value && !panel.locked.value) {
+    void saveConfigs()
+  }
 }
 
 function load() {
@@ -128,8 +161,10 @@ function load() {
     if ((hasChanges.value || hasInvalid.value) &&
       !(await panel.confirm({ message: t('user.discardEdits'), danger: true })).confirmed) return
     const latest = await list()
+    if (unmounted) return
     draft.reset()
     saveFailed.value = false
+    clearPendingAccountDraft(draftKey)
     detail.value = latest
   })
 }
@@ -161,17 +196,33 @@ function savePlanMode(value: unknown) {
 
 const saving = ref(false)
 const saveFailed = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
 let unmounted = false
 
+function handleEditorChange(file: string, path: string[], val: JsonValue) {
+  saveFailed.value = false
+  draft.change(file, path, val)
+  syncPendingDraft()
+  void saveConfigs()
+}
+
+function handleEditorInvalid(file: string, path: string[], text?: string) {
+  draft.markInvalid(file, path, text)
+  syncPendingDraft()
+  if (text === undefined && !saveFailed.value) void saveConfigs()
+}
+
+function retrySaveConfigs() {
+  saveFailed.value = false
+  syncPendingDraft()
+  void saveConfigs()
+}
+
 async function saveConfigs() {
-  clearTimeout(timer)
-  if (saving.value || !hasChanges.value || hasInvalid.value || panel.locked.value) return
+  if (unmounted || saving.value || !hasChanges.value || hasInvalid.value || panel.locked.value) return
   saving.value = true
-  saveFailed.value = true
-  const submitted = { ...changes.value }
+  let succeeded = false
   await run(async () => {
-    const discardSaved = (files: string[]) => {
+    const discardSaved = (files: string[], submitted: typeof changes.value) => {
       const saved = new Set(files.map(filename => filename.toLowerCase()))
       for (const filename of Object.keys(changes.value)) {
         if (saved.has(filename.toLowerCase()) && changes.value[filename] === submitted[filename]) {
@@ -180,65 +231,79 @@ async function saveConfigs() {
       }
       return saved
     }
-    let updated: string[]
-    try {
-      const result = await requestEditor<{ updatedFiles: string[] }>(panel, 'PUT', '/configs', {
-        configs: submitted,
-      })
-      updated = result.updatedFiles
-    } catch (cause) {
-      if (
-        !(cause instanceof PanelRequestError) ||
-        cause.status !== 500 ||
-        !cause.updatedFiles.length
-      )
-        throw cause
-      const names = discardSaved(cause.updatedFiles)
-      status.value = t('user.partial', { files: cause.updatedFiles.join(', ') })
-      panel.notify('warning', status.value)
+    while (!unmounted && hasChanges.value && !hasInvalid.value && !panel.locked.value) {
+      const submitted = { ...changes.value }
+      syncPendingDraft()
       try {
-        const latest = await list()
-        const replacements = new Map(latest.files.map(file => [file.filename.toLowerCase(), file]))
-        const previous = detail.value!
-        detail.value = {
-          ...latest,
-          files: previous.files.flatMap(file => {
-            const name = file.filename.toLowerCase()
-            if (!names.has(name)) return [file]
-            const replacement = replacements.get(name)
-            return replacement ? [replacement] : []
-          }),
+        const result = await requestEditor<{ updatedFiles: string[] }>(panel, 'PUT', '/configs', {
+          configs: submitted,
+        })
+        discardSaved(result.updatedFiles, submitted)
+        syncPendingDraft()
+      } catch (cause) {
+        // 宿主切换账号时会同步 abort 在途请求：保留草稿待切回原账号自动续传，不误报错误。
+        if (unmounted) return
+        saveFailed.value = true
+        if (
+          !(cause instanceof PanelRequestError) ||
+          cause.status !== 500 ||
+          !cause.updatedFiles.length
+        ) {
+          syncPendingDraft()
+          throw cause
         }
-      } catch (refreshError) {
-        throw new Error(
-          t('user.partialRefreshFailed', {
-            error: String(refreshError),
-            saveError: cause.message,
-          })
-        )
+        const names = discardSaved(cause.updatedFiles, submitted)
+        syncPendingDraft()
+        status.value = t('user.partial', { files: cause.updatedFiles.join(', ') })
+        panel.notify('warning', status.value)
+        try {
+          const latest = await list()
+          if (unmounted) return
+          const replacements = new Map(latest.files.map(file => [file.filename.toLowerCase(), file]))
+          const previous = detail.value!
+          detail.value = {
+            ...latest,
+            files: previous.files.flatMap(file => {
+              const name = file.filename.toLowerCase()
+              if (!names.has(name)) return [file]
+              const replacement = replacements.get(name)
+              return replacement ? [replacement] : []
+            }),
+          }
+        } catch (refreshError) {
+          if (unmounted) return
+          throw new Error(
+            t('user.partialRefreshFailed', {
+              error: String(refreshError),
+              saveError: cause.message,
+            })
+          )
+        }
+        throw cause
       }
-      throw cause
     }
 
-    discardSaved(updated)
-    if (!unmounted) detail.value = await list()
+    if (!unmounted) {
+      try {
+        detail.value = await list()
+      } catch (cause) {
+        if (unmounted) return
+        throw cause
+      }
+    }
     saveFailed.value = false
+    syncPendingDraft()
+    succeeded = true
   })
   saving.value = false
-  if (unmounted && hasChanges.value && !hasInvalid.value && !saveFailed.value && !panel.locked.value) {
+  if (succeeded && !unmounted && hasChanges.value && !hasInvalid.value && !saveFailed.value && !panel.locked.value) {
     void saveConfigs()
   }
 }
 
-watch([changes, hasInvalid, saving, () => panel.locked.value], () => {
-  clearTimeout(timer)
-  if (hasChanges.value && !hasInvalid.value && !saving.value && !saveFailed.value && !panel.locked.value) {
-    timer = setTimeout(() => void saveConfigs(), 500)
-  }
-}, { deep: true })
-
 watch([quickConfig, panel.locked], ([enabled, locked]) => {
-  if (enabled && !locked && !detail.value) void refreshConfigs()
+  if (enabled && !locked && !detail.value) void refreshConfigs(true)
+  if (enabled && !locked && hasChanges.value && !hasInvalid.value && !saveFailed.value) void saveConfigs()
   if (!enabled) void saveConfigs()
 }, { immediate: true })
 
@@ -276,8 +341,7 @@ function flushOnExit(event: FocusEvent) {
 onBeforeUnmount(() => {
   unmounted = true
   stopConfigReloaded()
-  clearTimeout(timer)
-  void saveConfigs()
+  syncPendingDraft()
 })
 
 onMounted(() => void loadPlans())
@@ -392,8 +456,8 @@ onMounted(() => void loadPlans())
             <template #icon><ReloadOutlined /></template>
             {{ t('common.reload') }}
           </a-button>
-          <a-button v-if="quickConfig && saveFailed && hasChanges" size="small"
-            :disabled="disabled || hasInvalid" @click="saveConfigs">
+          <a-button v-if="quickConfig && saveFailed && hasChanges" type="primary" size="small"
+            :disabled="disabled || hasInvalid" @click="retrySaveConfigs">
             {{ t('common.retry') }}
           </a-button>
           <span v-if="saving" role="status" class="oknte-saving-hint">{{ t('common.saving') }}</span>
@@ -409,8 +473,8 @@ onMounted(() => void loadPlans())
           :detail="detail"
           :changes="changes"
           :invalid="invalid"
-          @change="(file, path, val) => { saveFailed = false; draft.change(file, path, val) }"
-          @invalid="draft.markInvalid"
+          @change="handleEditorChange"
+          @invalid="handleEditorInvalid"
         />
         <a-alert
           v-if="hasInvalid"

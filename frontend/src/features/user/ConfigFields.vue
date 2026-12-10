@@ -150,6 +150,7 @@ function getRoutineBase(field: ConfigField) {
         :labels="labels"
         :invalid="invalid[JSON.stringify(fieldPath(field.name))]"
         :disabled="disabled"
+        commit-on-blur
         @change="nextValue => emit('change', fieldPath(field.name), nextValue)"
         @invalid="text => emit('invalid', fieldPath(field.name), text)"
       />

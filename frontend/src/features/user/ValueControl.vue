@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { selectPopupProps } from '../../shared/selectProps'
 import { computed, inject, ref, watch } from 'vue'
-import { FieldLabelWithHint, PathPickerField } from '@auto-mas/ui'
+import { FileOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
+import { FieldLabelWithHint } from '@auto-mas/ui'
 import type { PluginPanelContext } from '@auto-mas/host'
 import { operationFeedbackKey } from '../../shared/operationFeedback'
 import { translateEditorLabel } from '../../shared/editorLabels'
@@ -74,11 +75,13 @@ watch(
 )
 
 function numberChanged(val: number | string | null) {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return
-  if (props.field.min !== null && val < props.field.min) return
-  if (props.field.max !== null && val > props.field.max) return
-  if (isInteger.value && !Number.isInteger(val)) return
-  if (val !== props.value) emit('change', val)
+  const num =
+    typeof val === 'number' ? val : typeof val === 'string' && val.trim() ? Number(val) : NaN
+  if (!Number.isFinite(num)) return
+  if (props.field.min !== null && num < props.field.min) return
+  if (props.field.max !== null && num > props.field.max) return
+  if (isInteger.value && !Number.isInteger(num)) return
+  if (num !== props.value) emit('change', num)
 }
 
 function stageNumber(value: number | string | null) {
@@ -98,6 +101,13 @@ function stageText(val: string) {
 function commitText() {
   if (props.commitOnBlur && textDraft.value !== String(props.value ?? '')) {
     emit('change', textDraft.value)
+  }
+}
+
+function onFileInputChange(event: Event) {
+  if (event.type === 'click') {
+    textDraft.value = ''
+    if (String(props.value ?? '') !== '') emit('change', '')
   }
 }
 
@@ -133,12 +143,15 @@ async function pick() {
     return [{ name: match[1].trim() || group, extensions }]
   })
   await run(async () => {
-    const { path } = await props.panel.pickPath({
+    const result = await props.panel.pickPath({
       mode: spec?.selectorType ?? 'file',
-      defaultPath: String(props.value ?? '') || undefined,
+      defaultPath: textDraft.value || String(props.value ?? '') || undefined,
       filters: filters?.length ? filters : undefined,
     })
-    if (path) emit('change', path)
+    if (result.path) {
+      textDraft.value = result.path
+      emit('change', result.path)
+    }
   })
 }
 </script>
@@ -239,16 +252,25 @@ async function pick() {
       @blur="commitText"
     />
 
-    <PathPickerField
-      v-else-if="field.type === 'file'"
-      size="middle"
-      :mode="field.fileSelector?.selectorType ?? 'file'"
-      :model-value="String(value ?? '')"
-      :pick-label="t('fields.choose')"
-      :placeholder="t('fields.choose')"
-      :disabled="disabled"
-      @pick="pick"
-    />
+    <a-space-compact v-else-if="field.type === 'file'" block>
+      <a-input
+        allow-clear
+        :value="textDraft"
+        :placeholder="t('fields.choose')"
+        :disabled="disabled"
+        @update:value="stageText"
+        @change="onFileInputChange"
+        @blur="commitText"
+        @press-enter="commitText"
+      />
+      <a-button :disabled="disabled" @click="pick">
+        <template #icon>
+          <FolderOpenOutlined v-if="field.fileSelector?.selectorType === 'folder'" />
+          <FileOutlined v-else />
+        </template>
+        {{ t('fields.choose') }}
+      </a-button>
+    </a-space-compact>
 
     <a-input v-else-if="field.type === 'null'" value="null" readonly :disabled="disabled" />
 
