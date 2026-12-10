@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { UndoOutlined } from '@ant-design/icons-vue'
-import { NoData, SectionCard } from '@auto-mas/ui'
+import { NoData } from '@auto-mas/ui'
 import type { PluginPanelContext } from '@auto-mas/host'
 import { translateEditorLabel } from '../../shared/editorLabels'
 import {
@@ -66,20 +66,20 @@ function groupLabel(name: string) {
   return name && groupNames[name] ? t('fields.group.' + groupNames[name]) : name
 }
 
-function value(path: string[], fallback?: JsonValue) {
+function baseValue(path: string[], fallback?: JsonValue) {
   const file = active.value
-  if (!file) return fallback
-  const changed = readJsonPath(props.changes[file.filename], path)
-  if (changed !== undefined) return changed
-  // 计划页以 baseData（继承值）为显示基准，账号页以 currentData（当前生效值）为准。
-  const base = props.plan ? file.baseData : file.currentData
-  // The schema can normalize legacy values (notably Routine Items).
+  const base = props.plan ? file?.baseData : file?.currentData
   const inherited = readJsonPath(base, path)
   return inherited === undefined ? fallback : inherited
 }
 
-function isOverridden(path: string[]) {
-  return readJsonPath(props.changes[active.value?.filename ?? ''], path) !== undefined
+function overrideValue(path: string[]) {
+  return readJsonPath(props.changes[active.value?.filename ?? ''], path)
+}
+
+function value(path: string[], fallback?: JsonValue) {
+  const changed = overrideValue(path)
+  return changed === undefined ? baseValue(path, fallback) : changed
 }
 
 function activeFilenameValue() {
@@ -122,8 +122,8 @@ const unlisted = computed(() => {
       </template>
     </a-alert>
 
-    <a-row :gutter="24" class="oknte-editor-layout">
-      <a-col :xs="24" :md="8" class="oknte-editor-nav">
+    <div class="oknte-editor-layout">
+      <aside class="oknte-editor-nav">
         <div v-if="groups.length" class="oknte-config-groups" role="navigation" :aria-label="t('fields.files')">
           <div v-for="group in groups" :key="group.name" class="oknte-config-group">
             <div v-if="groupLabel(group.name)" class="oknte-config-group-title">
@@ -146,17 +146,14 @@ const unlisted = computed(() => {
           </div>
         </div>
         <NoData v-else :description="t('fields.noFiles')" />
-      </a-col>
+      </aside>
 
-      <a-col :xs="24" :md="16" class="oknte-editor-form">
-        <SectionCard
-          v-if="active"
-          variant="sub"
-          :title="active.displayName"
-          :subtitle="active.filename"
-        >
-          <template v-if="active.source?.pluginName || active.source?.pluginId" #actions>
-            <a-tag>
+      <div class="oknte-editor-form">
+        <div v-if="active" class="oknte-editor-content" tabindex="0" :aria-label="active.displayName">
+          <header class="form-header">
+            <h4>{{ active.displayName }}</h4>
+            <code>{{ active.filename }}</code>
+            <a-tag v-if="active.source?.pluginName || active.source?.pluginId">
               {{
                 t('fields.source', {
                   plugin: active.source.pluginName || active.source.pluginId || '',
@@ -164,7 +161,7 @@ const unlisted = computed(() => {
               }}
               {{ active.source.pluginVersion || '' }}
             </a-tag>
-          </template>
+          </header>
 
           <div class="oknte-stack">
             <a-alert
@@ -198,7 +195,8 @@ const unlisted = computed(() => {
                 :panel="panel"
                 :labels="detail.optionLabels"
                 :get-value="value"
-                :is-overridden="plan ? isOverridden : undefined"
+                :get-base-value="baseValue"
+                :get-override="plan ? overrideValue : undefined"
                 :invalid="invalid[active.filename] ?? {}"
                 :disabled="fieldsDisabled"
                 @change="(path, nextValue) => emit('change', activeFilenameValue(), path, nextValue)"
@@ -223,27 +221,39 @@ const unlisted = computed(() => {
               </div>
             </template>
           </div>
-        </SectionCard>
+        </div>
 
         <NoData v-else :description="t('fields.noFiles')" />
-      </a-col>
-    </a-row>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .oknte-editor-layout {
-  min-height: 320px;
+  display: grid;
+  grid-template-columns: minmax(210px, 29%) minmax(0, 1fr);
+  min-height: 360px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 12px;
+  background: var(--ant-color-fill-quaternary);
+  overflow: hidden;
 }
 
 .oknte-editor-nav {
+  min-width: 0;
+  padding: 14px 12px;
   border-right: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary);
 }
 
 .oknte-config-groups {
+  max-height: 600px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  padding-right: 4px;
 }
 
 .oknte-config-group-title {
@@ -261,7 +271,7 @@ const unlisted = computed(() => {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 9px 12px;
   border: 0;
   border-left: 3px solid transparent;
   border-radius: 6px;
@@ -270,6 +280,7 @@ const unlisted = computed(() => {
   font-size: 14px;
   text-align: start;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .oknte-config-item:hover {
@@ -299,14 +310,25 @@ const unlisted = computed(() => {
 
 .oknte-editor-form {
   min-width: 0;
+  padding: 16px 16px 16px 20px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
+  .oknte-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .oknte-editor-nav {
     border-right: 0;
     border-bottom: 1px solid var(--ant-color-border-secondary);
-    padding-bottom: 12px;
-    margin-bottom: 12px;
+  }
+
+  .oknte-config-groups {
+    max-height: 240px;
+  }
+
+  .oknte-editor-form {
+    padding: 14px;
   }
 }
 </style>

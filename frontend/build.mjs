@@ -14,6 +14,7 @@ const globals = {
   vue: '__AUTO_MAS_HOST__.vue',
   'ant-design-vue': '__AUTO_MAS_HOST__.antd',
   '@ant-design/icons-vue': '__AUTO_MAS_HOST__.icons',
+  '@auto-mas/controls': '__AUTO_MAS_HOST__.controls',
   '@auto-mas/host': '__AUTO_MAS_HOST__.host',
   '@auto-mas/ui': '__AUTO_MAS_HOST__.ui',
   '@auto-mas/blocks': '__AUTO_MAS_HOST__.blocks',

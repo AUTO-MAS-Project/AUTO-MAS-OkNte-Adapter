@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { GameBindingBlock } from '@auto-mas/blocks'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
 
@@ -10,7 +9,6 @@ const panel = usePanel(props.panel)
 <template>
   <div class="oknte-page">
     <ScriptPanel :panel="panel" />
-    <GameBindingBlock :panel="panel" />
   </div>
 </template>
 

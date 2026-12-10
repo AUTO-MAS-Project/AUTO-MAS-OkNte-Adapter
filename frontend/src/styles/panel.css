@@ -1,216 +1,237 @@
-.oknte-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+@scope (.mas-plugin-root[data-plugin-id="oknte_adapter"]) {
+  .oknte-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
 
-.oknte-panel .ant-form-item {
-  margin-bottom: 16px;
-}
+  .oknte-field-hint {
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ant-color-text-secondary);
+  }
 
-/* 对齐 v5.10.0-beta.1：避免 SectionCard 默认 12px 压扁 large 控件与多选标签 */
-.oknte-panel :is(.ant-select-lg, .ant-input-lg, .ant-input-number-lg, .ant-btn-lg) {
-  font-size: 14px;
-}
+  .oknte-exit-tile {
+    margin-top: 4px;
+  }
 
-.oknte-panel .ant-input-number-lg {
-  border-radius: 8px;
-}
+  .oknte-saving-hint {
+    font-size: 12px;
+    color: var(--ant-color-text-secondary);
+  }
 
-.oknte-form-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  color: var(--ant-color-text);
-}
+  .oknte-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
 
-.oknte-field-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ant-color-text-secondary);
-}
+  .oknte-fields-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
 
-/* v5.10.0-beta.1 路径统一边框拼接控件 */
-.oknte-path-group {
-  display: flex !important;
-  width: 100%;
-  border: 1px solid var(--ant-color-border);
-  border-radius: 8px;
-  overflow: hidden;
-}
+  .object-field .oknte-fields-list {
+    gap: 14px;
+  }
 
-.oknte-path-group .ant-input,
-.oknte-path-group .ant-input-affix-wrapper {
-  flex: 1;
-  min-width: 0;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
+  .oknte-field-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
 
-.oknte-path-btn {
-  flex: 0 0 auto;
-  border: none !important;
-  border-left: 1px solid var(--ant-color-border-secondary) !important;
-  border-radius: 0 !important;
-  background: var(--ant-color-primary-bg) !important;
-  color: var(--ant-color-primary) !important;
-  font-weight: 600;
-  white-space: nowrap;
-}
+  .oknte-ordered-list,
+  .oknte-routine-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
 
-.oknte-path-btn:disabled,
-.oknte-path-btn.ant-btn-disabled {
-  background: var(--ant-color-fill-tertiary) !important;
-  color: var(--ant-color-text-disabled) !important;
-  cursor: not-allowed;
-}
+  .oknte-ordered-row,
+  .oknte-routine-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
 
-.oknte-switch-grid {
-  margin-bottom: 16px;
-}
+  .oknte-routine-row {
+    justify-content: space-between;
+    padding: 9px 12px;
+    border: 1px solid var(--ant-color-border-secondary);
+    border-radius: 8px;
+    background: var(--ant-color-fill-quaternary);
+  }
 
-.oknte-derived-paths {
-  margin-top: 4px;
-}
+  .oknte-ordered-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
 
-.oknte-derived-value {
-  overflow-wrap: anywhere;
-  color: var(--ant-color-text-secondary);
-}
+  .oknte-list-index {
+    flex: 0 0 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    background: var(--ant-color-fill-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--ant-color-text-secondary);
+  }
 
-.oknte-preview-box {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-  background: var(--ant-color-fill-quaternary);
-}
+  .oknte-list-index--add {
+    background: transparent;
+    border: 1px dashed var(--ant-color-border);
+    color: var(--ant-color-text-tertiary);
+  }
 
-.oknte-code-block {
-  margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--ant-color-text);
-}
+  .oknte-list-control {
+    flex: 1;
+    min-width: 0;
+  }
 
-.oknte-meta-path {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 12px;
-  font-size: 12px;
-  color: var(--ant-color-text-secondary);
-  overflow-wrap: anywhere;
-}
+  .oknte-json-textarea {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
 
-.oknte-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
+  .oknte-plan-hint {
+    margin-bottom: 14px;
+  }
 
-.oknte-group-tabs {
-  margin-bottom: 4px;
-}
+  .oknte-alert-list {
+    margin: 4px 0 0;
+    padding-inline-start: 18px;
+  }
 
-.oknte-group-tabs .ant-tabs-nav {
-  margin-bottom: 8px;
-}
+  .object-field {
+    padding: 16px;
+    border: 1px solid var(--ant-color-border-secondary);
+    border-radius: 10px;
+    background: var(--ant-color-fill-quaternary);
+  }
 
-.oknte-file-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
+  .object-field > h5 {
+    margin: 0 0 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--ant-color-border-secondary);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ant-color-text);
+  }
 
-.oknte-fields-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
+  .oknte-override-heading,
+  .oknte-detail-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
 
-.oknte-field-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
+  .oknte-override-heading {
+    justify-content: space-between;
+    padding: 4px 0;
+  }
 
-.oknte-field-entry .ant-form-item {
-  margin-bottom: 4px;
-}
+  .oknte-detail-header {
+    justify-content: space-between;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--ant-color-border-secondary);
+  }
 
-.oknte-inherit-btn {
-  align-self: flex-start;
-  padding-inline: 0;
-}
+  .oknte-detail-header h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--ant-color-text);
+  }
 
-.oknte-ordered-list,
-.oknte-routine-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
+  .oknte-detail-header p {
+    margin: 4px 0 0;
+    font-size: 12px;
+  }
 
-.oknte-ordered-row,
-.oknte-routine-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
+  .oknte-detail-header p,
+  .oknte-routine-label code {
+    color: var(--ant-color-text-secondary);
+  }
 
-.oknte-routine-row {
-  justify-content: space-between;
-  padding: 8px 12px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-  background: var(--ant-color-fill-quaternary);
-}
+  .oknte-routine-label {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 2px;
+  }
 
-.oknte-ordered-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
+  .oknte-routine-label code {
+    font-size: 12px;
+  }
 
-.oknte-list-index {
-  flex: 0 0 24px;
-  text-align: right;
-  font-size: 12px;
-  color: var(--ant-color-text-tertiary);
-}
+  .oknte-run-limits {
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
 
-.oknte-list-control {
-  flex: 1;
-  min-width: 0;
-}
+  .form-header {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--ant-color-border-secondary);
+    overflow-wrap: anywhere;
+  }
 
-.oknte-json-textarea {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
+  .form-header h4 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--ant-color-text);
+  }
 
-.oknte-plan-hint {
-  margin-bottom: 12px;
-}
+  .form-header code {
+    font-size: 12px;
+    color: var(--ant-color-text-tertiary);
+  }
 
-.oknte-slot-current {
-  border-color: var(--ant-color-primary);
-}
+  .oknte-editor-content {
+    max-height: 600px;
+    overflow-y: auto;
+    padding: 0 8px 4px 0;
+    scrollbar-gutter: stable;
+  }
 
-.oknte-alert-list {
-  margin: 4px 0 0;
-  padding-inline-start: 18px;
+  .oknte-current-row > td {
+    background-color: var(--ant-color-primary-bg);
+  }
+
+  .oknte-plan-field .ant-select-selection-item,
+  .oknte-plan-field .ant-select-selection-placeholder,
+  .oknte-plan-field .ant-input-number-input {
+    text-align: center;
+  }
+
+  .oknte-plan-table .ant-select-single .ant-select-selector {
+    padding-inline: 24px;
+  }
+
+  .oknte-plan-table .ant-select-single .ant-select-selector .ant-select-selection-item {
+    padding-inline: 0;
+  }
+
+  .oknte-plan-table .ant-table-cell {
+    vertical-align: middle;
+  }
 }

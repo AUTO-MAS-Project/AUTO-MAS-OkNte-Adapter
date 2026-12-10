@@ -103,8 +103,8 @@ export function weeklyTargets(configs: PlanConfigs): string[] {
   return raw.filter((item): item is string => typeof item === 'string')
 }
 
-export function weeklyEnabled(configs: PlanConfigs): boolean {
-  return routineItems(configs).some(item => item.id === WEEKLY_ITEM && item.enabled)
+export function weeklyState(configs: PlanConfigs): boolean | undefined {
+  return routineItems(configs).find(item => item.id === WEEKLY_ITEM)?.enabled
 }
 
 /** 本日是否已显式写入异象巡礼覆写（用于区分「继承」与「显式关闭」）。 */
@@ -120,7 +120,7 @@ function weeklyGroup(configs: PlanConfigs): ConfigGroup {
   return isObject(weekly) ? { ...weekly } : {}
 }
 
-function withWeeklyDefaults(configs: PlanConfigs, day: string): PlanConfigs {
+export function withWeeklyDefaults(configs: PlanConfigs, day: string): PlanConfigs {
   const weekly = weeklyGroup(configs)
   const startDay = WEEKDAY_START[day]
   // 轮换槽位（DayN）与 ALL 没有确定的星期，交由账号侧「每周开始运行日」决定。

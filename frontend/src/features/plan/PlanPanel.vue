@@ -1,18 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import {
-  ArrowLeftOutlined,
-  ReloadOutlined,
-  SaveOutlined,
-  UndoOutlined,
-} from '@ant-design/icons-vue'
-import { SectionCard } from '@auto-mas/ui'
+import { selectPopupProps } from '../../shared/selectProps'
+import { computed, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
+import { ReloadOutlined } from '@ant-design/icons-vue'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { requestEditor } from '../../shared/editorRequests'
 import { translateEditorLabel } from '../../shared/editorLabels'
 import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
-import type { ConfigField } from '../../shared/configTypes'
-import ConfigEditor from '../user/ConfigEditor.vue'
+import type { ConfigField, JsonValue } from '../../shared/configTypes'
+import PlanDetail from './PlanDetail.vue'
 import type { EditorDetail } from '../user/editorTypes'
 import { useEditorDraft } from '../../shared/editorDraft'
 import WeeklyCell from './WeeklyCell.vue'
@@ -26,6 +21,8 @@ import {
   materialFieldName,
   planConfigs,
   setActivity,
+  hasWeeklyOverride,
+  withWeeklyDefaults,
   setTaskField,
   setWeekly,
   staminaValue,
@@ -52,7 +49,7 @@ watch(panel.configRevision, () => {
 })
 const draft = useEditorDraft()
 const { changes, invalid, hasInvalid } = draft
-const initial = ref('')
+const initial = ref('{}')
 const dirty = computed(() => initial.value !== JSON.stringify(changes.value) || hasInvalid.value)
 const planMode = computed(() =>
   JSON.stringify([config.value.Info?.Mode, config.value.Info?.RotateDays])
@@ -60,14 +57,24 @@ const planMode = computed(() =>
 const loadedMode = ref('')
 /** 空字符串表示周总览表；否则为正在详编的日期槽位。 */
 const detailDay = ref('')
+const retry = shallowRef<() => unknown>()
+const optionLabels = computed(() => slot.value?.optionLabels ?? {})
+const columns = computed(() => [
+  { key: 'day', title: t('plan.date'), width: 72 },
+  ...COLUMNS.map(({ key, label, width }) => ({ key, title: t('plan.columns.' + label), width })),
+  { key: 'weekly', title: t('plan.weeklyTarget'), width: 220 },
+  { key: 'detail', title: t('plan.detail'), width: 76 },
+].map(column => ({ ...column, align: 'center' as const })))
+const rows = computed(() => overview.value?.slots.map(day => ({ day })) ?? [])
+const rowClassName = ({ day }: { day: string }) => day === overview.value?.currentSlot ? 'oknte-current-row' : ''
 
 const COLUMNS = [
-  { key: '体力任务', width: 152 },
-  { key: '目标消耗体力', width: 112 },
-  { key: '任务类型', width: 150 },
-  { key: '具体奖励目标', width: 128 },
-  { key: '材料序号', width: 100 },
-  { key: '追猎目标', width: 128 },
+  { key: '体力任务', label: 'activity', width: 120 },
+  { key: '目标消耗体力', label: 'stamina', width: 104 },
+  { key: '任务类型', label: 'taskType', width: 140 },
+  { key: '具体奖励目标', label: 'reward', width: 116 },
+  { key: '材料序号', label: 'material', width: 88 },
+  { key: '追猎目标', label: 'hunt', width: 112 },
 ] as const
 const NUMBER_COLUMNS = new Set<string>(['目标消耗体力', '材料序号'])
 const ANOMALY_TASKS = ['daily_anomaly', 'daily_anomaly_hunter']
@@ -121,18 +128,15 @@ function valueOf(day: string, column: string): string | number | undefined {
   const current = configsOf(day)
   if (column === '体力任务') return staminaValue(current)
   const task = anomalyTask(current)
-  if (!Object.keys(task).length) return undefined
   const raw = column === '材料序号' ? task[materialFieldName(task['任务类型'])] : task[column]
   return typeof raw === 'number' || typeof raw === 'string' ? raw : undefined
 }
 
 function fieldDisabled(day: string, column: string) {
-  if (!catalogReady.value) return true
   if (column === '体力任务') return false
   const current = configsOf(day)
   if (staminaValue(current) === '__custom') return true
-  const task = anomalyTask(current)
-  if (!Object.keys(task).length) return true
+  if (!activityOf(current)) return true
   if (column === '目标消耗体力') return false
   const active = activityOf(current)
   if (column === '追猎目标') return active !== 'daily_anomaly_hunter'
@@ -141,12 +145,11 @@ function fieldDisabled(day: string, column: string) {
   const kind = isObject(anomaly) ? anomaly['任务类型'] : undefined
   return column === '具体奖励目标'
     ? kind !== '经验与甲硬币'
-    : !['异能升级材料', '弧盘突破材料', '空幕'].includes(String(kind))
+    : column === '材料序号' && !['异能升级材料', '弧盘突破材料', '空幕'].includes(String(kind))
 }
 
 function definitionOf(day: string, column: string) {
   const task = anomalyTask(configsOf(day))
-  if (!Object.keys(task).length) return undefined
   const name = column === '材料序号' ? materialFieldName(task['任务类型']) : column
   return taskFieldDefinition(activityOf(configsOf(day)), name)
 }
@@ -171,7 +174,7 @@ function optionsOf(day: string, column: string) {
   const task = anomalyTask(configsOf(day))
   const name = column === '材料序号' ? materialFieldName(task['任务类型']) : column
   const definition = taskFieldDefinition(activityOf(configsOf(day)), name)
-  return (definition?.options ?? []).map(option => ({ value: String(option), label: String(option) }))
+  return (definition?.options ?? []).map(option => ({ value: String(option), label: optionLabels.value[String(option)] ?? String(option) }))
 }
 
 async function loadSlot(day: string) {
@@ -189,10 +192,12 @@ function requestedDay(next: Overview): string {
 }
 
 async function loadOverview(refresh = false) {
-  loadedMode.value = planMode.value
+  const mode = planMode.value
   const next = await requestEditor<Overview>(panel, 'GET')
+  loadedMode.value = mode
   overview.value = next
-  const requested = requestedDay(next)
+  for (const key of Object.keys(pendingNumbers)) delete pendingNumbers[key]
+  const requested = !slot.value ? requestedDay(next) : ''
   if (requested) {
     detailDay.value = requested
     await loadSlot(requested)
@@ -208,42 +213,80 @@ async function loadOverview(refresh = false) {
   }
 }
 
-function openDetail(day: string) {
+function attempt(action: () => Promise<void>) {
+  retry.value = () => attempt(action)
   return run(async () => {
+    await action()
+    retry.value = undefined
+  })
+}
+
+function openDetail(day: string) {
+  return attempt(async () => {
     if (dirty.value && !(await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) return
     await loadSlot(day)
     detailDay.value = day
   })
 }
 
-function closeDetail() {
+async function closeDetail() {
+  if (dirty.value && !(await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) return
+  retry.value = undefined
+  error.value = ''
   detailDay.value = ''
   draft.reset()
-  initial.value = ''
+  initial.value = '{}'
 }
 
-/**
- * 单日覆写整份替换：写回 `/slots/{day}`（该端点直接落库计划表的 `Key.Configs`），
- * 并同步本地覆写让总览表立即回显新值。
- */
-function persist(day: string, next: PlanConfigs) {
-  return run(async () => {
-    const revision = panel.configRevision.value
+/** 同一时刻只提交一份单日覆写，失败时可重试同一份数据。 */
+async function persist(day: string, next: PlanConfigs, notifySuccess = false) {
+  const revision = panel.configRevision.value
+  let succeeded = false
+  await attempt(async () => {
+    if (revision !== panel.configRevision.value) throw new Error(t('plan.reloadBeforeRetry'))
     const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(day), { configs: next })
     if (revision === panel.configRevision.value) savedSlots.value[day] = saved.configs
-    panel.notify('success', t('common.saved'))
-    if (detailDay.value === day) await loadSlot(day)
+    if (detailDay.value === day) {
+      changes.value = saved.configs
+      initial.value = JSON.stringify(saved.configs)
+      if (!Object.keys(saved.configs).length) invalid.value = {}
+    }
+    succeeded = true
+    if (notifySuccess) panel.notify('success', t('common.saved'))
   })
+  return succeeded
 }
 
 function editActivity(day: string, choice: unknown) {
   const value = String(choice)
-  if (value === '__off' || value === '__custom') return
+  if (disabled.value || value === '__custom') return
   return persist(day, setActivity(configsOf(day), value))
 }
 
+const pendingNumbers = reactive<Record<string, number | string | null | undefined>>({})
+function numberDraftOf(day: string, column: string): number | string | undefined {
+  const key = day + ':' + column
+  if (key in pendingNumbers) {
+    const draftValue = pendingNumbers[key]
+    return draftValue === null ? undefined : draftValue
+  }
+  return numberOf(day, column)
+}
+function stageNumber(day: string, column: string, value: number | string | null) {
+  pendingNumbers[day + ':' + column] = value
+}
+function commitNumber(day: string, column: string) {
+  const key = day + ':' + column
+  if (!(key in pendingNumbers)) return
+  const value = pendingNumbers[key]
+  delete pendingNumbers[key]
+  return editField(day, column, value)
+}
+
 function editField(day: string, column: string, value: unknown) {
-  if (value === null || value === undefined || value === '') return
+  if (value === null || value === undefined || value === '' || disabled.value) return
+  if (NUMBER_COLUMNS.has(column) && !Number.isFinite(Number(value))) return
+  if (valueOf(day, column) === (NUMBER_COLUMNS.has(column) ? Number(value) : String(value))) return
   const current = configsOf(day)
   const task = anomalyTask(current)
   if (column === '材料序号') {
@@ -256,256 +299,172 @@ function editField(day: string, column: string, value: unknown) {
 }
 
 function editWeekly(day: string, targets: string[] | null) {
+  if (disabled.value) return Promise.resolve(false)
   return persist(day, setWeekly(configsOf(day), targets, day))
 }
 
-function save(reset = false) {
-  return run(async () => {
-    const current = slot.value
-    if (!current || (reset && !(await panel.confirm({ message: t('plan.confirmReset'), danger: true })).confirmed)) return
-    const revision = panel.configRevision.value
-    const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(current.day), {
-      configs: reset ? {} : changes.value,
-    })
-    if (revision === panel.configRevision.value) savedSlots.value[current.day] = saved.configs
-    if (reset) draft.reset()
-    initial.value = JSON.stringify(changes.value)
-    panel.notify('success', t('common.saved'))
-    await loadSlot(current.day)
-  })
+function saveDetail() {
+  const day = detailDay.value
+  if (!day || working.value || hasInvalid.value || !dirty.value) return
+  const before = configsOf(day)
+  const next = changes.value
+  void persist(day, !hasWeeklyOverride(before) && hasWeeklyOverride(next)
+    ? withWeeklyDefaults(next, day) : next)
+}
+function updateOverride(file: string, path: string[], value: JsonValue) {
+  draft.markInvalid(file, path)
+  draft.change(file, path, value)
+  saveDetail()
+}
+function inheritOverride(file: string, path: string[]) {
+  draft.inherit(file, path)
+  saveDetail()
+}
+function markInvalid(file: string, path: string[], text?: string) {
+  draft.markInvalid(file, path, text)
+  if (text === undefined) saveDetail()
+}
+async function resetDay() {
+  if (!(await panel.confirm({ message: t('plan.confirmReset'), danger: true })).confirmed) return
+  if (detailDay.value && !disabled.value) await persist(detailDay.value, {}, true)
 }
 
 watch([planMode, working], ([mode, busy]) => {
-  if (!busy && loadedMode.value && mode !== loadedMode.value) void run(loadOverview)
+  if (!busy && !error.value && loadedMode.value && mode !== loadedMode.value) void attempt(loadOverview)
 })
 
-onMounted(() => void run(() => loadOverview()))
+onMounted(() => void attempt(loadOverview))
 </script>
 
 <template>
   <a-form layout="vertical" class="oknte-panel">
-    <a-alert v-if="error" type="error" show-icon closable :message="error" @close="error = ''" />
-
-    <SectionCard v-if="!detailDay" variant="plain" :title="t('plan.weekly')">
-      <template #actions>
-        <a-space wrap>
-          <a-tag v-if="overview" color="blue">
-            {{ t('config.Info.Mode.options.' + overview.mode) }} ·
-            {{ t('plan.currentSlot', { day: dayLabel(overview.currentSlot) }) }}
-          </a-tag>
-          <a-button
-            size="small"
-            :disabled="working"
-            :loading="working"
-            @click="run(() => loadOverview(true))"
-          >
-            <template #icon><ReloadOutlined /></template>
-            {{ t('common.reload') }}
-          </a-button>
-        </a-space>
+    <a-alert v-if="error" type="error" show-icon :message="error">
+      <template #action>
+        <a-button v-if="retry" size="small" :loading="working" @click="retry()">{{ t('common.retry') }}</a-button>
       </template>
+    </a-alert>
 
-      <a-spin v-if="!overview && working" />
-      <div
-        v-else-if="overview"
-        class="oknte-plan-scroll"
-        role="region"
-        :aria-label="t('plan.weekly')"
-        tabindex="0"
-      >
-        <table class="oknte-plan-table">
-          <thead>
-            <tr>
-              <th scope="col" class="oknte-plan-day">{{ t('plan.date') }}</th>
-              <th
-                v-for="column in COLUMNS"
-                :key="column.key"
-                scope="col"
-                :style="{ width: column.width + 'px' }"
-              >
-                {{ column.key }}
-              </th>
-              <th scope="col" class="oknte-plan-weekly">{{ t('plan.weeklyTarget') }}</th>
-              <th scope="col" class="oknte-plan-detail">{{ t('plan.detail') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="day in overview.slots"
-              :key="day"
-              :class="{ 'oknte-plan-row-current': day === overview.currentSlot }"
-            >
-              <th scope="row">{{ dayLabel(day) }}</th>
-              <td v-for="column in COLUMNS" :key="column.key">
-                <a-input-number
-                  v-if="NUMBER_COLUMNS.has(column.key)"
-                  size="small"
-                  class="oknte-plan-field"
-                  :value="numberOf(day, column.key)"
-                  :min="definitionOf(day, column.key)?.min ?? 0"
-                  :max="definitionOf(day, column.key)?.max ?? undefined"
-                  :placeholder="t('plan.inherit')"
-                  :aria-label="`${dayLabel(day)} ${column.key}`"
-                  :disabled="disabled || fieldDisabled(day, column.key)"
-                  @change="(val: unknown) => editField(day, column.key, val)"
-                />
-                <a-select
-                  v-else
-                  size="small"
-                  class="oknte-plan-field"
-                  :value="textOf(day, column.key)"
-                  :options="optionsOf(day, column.key)"
-                  :placeholder="t('plan.inherit')"
-                  :aria-label="`${dayLabel(day)} ${column.key}`"
-                  :disabled="disabled || fieldDisabled(day, column.key)"
-                  @change="
-                    (val: unknown) =>
-                      isAnomalyColumn(column.key)
-                        ? editActivity(day, val)
-                        : editField(day, column.key, val)
-                  "
-                />
-              </td>
-              <td>
-                <WeeklyCell
-                  :configs="configsOf(day)"
-                  :options="weeklyOptions"
-                  :label="`${dayLabel(day)} ${t('plan.weeklyTarget')}`"
-                  :t="t"
-                  :disabled="disabled || !weeklyOptions.length"
-                  @save="targets => editWeekly(day, targets)"
-                />
-              </td>
-              <td>
-                <a-button type="link" size="small" :disabled="disabled" @click="openDetail(day)">
-                  {{ t('plan.detail') }}
-                </a-button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+    <template v-if="!detailDay || !slot">
+      <div class="oknte-plan-toolbar">
+        <a-tag v-if="overview" color="blue">{{ t('plan.currentSlot', { day: dayLabel(overview.currentSlot) }) }}</a-tag>
+        <a-button size="small" :loading="working" :disabled="disabled" @click="attempt(() => loadOverview(true))">
+          <template #icon><ReloadOutlined /></template>
+          {{ t('common.reload') }}
+        </a-button>
       </div>
-    </SectionCard>
-
-    <SectionCard
-      v-else-if="slot"
-      variant="plain"
-      :title="t('plan.detailTitle', { day: dayLabel(slot.day) })"
-      :subtitle="
-        slot.referenceScriptId
-          ? t('plan.reference', { script: String(slot.referenceScriptId) })
-          : t('plan.defaultReference')
-      "
-    >
-      <template #actions>
-        <a-space wrap>
-          <a-button size="small" :disabled="working" @click="closeDetail">
-            <template #icon><ArrowLeftOutlined /></template>
-            {{ t('plan.back') }}
+      <a-table
+        v-if="overview"
+        class="oknte-plan-table"
+        size="small"
+        table-layout="fixed"
+        bordered
+        :pagination="false"
+        :scroll="{ x: 1048 }"
+        :columns="columns"
+        :data-source="rows"
+        :loading="working && !catalogReady"
+        :row-class-name="rowClassName"
+        row-key="day"
+      >
+        <template #bodyCell="{ column: { key, title }, record: { day } }">
+          <strong v-if="key === 'day'" class="oknte-day">{{ dayLabel(day) }}</strong>
+          <div v-else-if="key === 'weekly'" class="oknte-plan-cell">
+            <WeeklyCell
+              :configs="configsOf(day)"
+              :options="weeklyOptions"
+              :labels="optionLabels"
+              :label="dayLabel(day) + ' ' + t('plan.weeklyTarget')"
+              :t="t"
+              :disabled="disabled || !weeklyOptions.length"
+              :save="targets => editWeekly(day, targets)"
+            />
+          </div>
+          <a-button v-else-if="key === 'detail'" type="link" size="small"
+            :disabled="disabled" @click="openDetail(day)">
+            {{ t('plan.detail') }}
           </a-button>
-          <a-button
-            danger
-            :disabled="disabled || (!dirty && !Object.keys(changes).length)"
-            :loading="working"
-            @click="save(true)"
-          >
-            <template #icon><UndoOutlined /></template>
-            {{ t('plan.reset') }}
-          </a-button>
-          <a-button
-            type="primary"
-            :disabled="disabled || !dirty || hasInvalid"
-            :loading="working"
-            @click="save()"
-          >
-            <template #icon><SaveOutlined /></template>
-            {{ t('plan.save') }}
-          </a-button>
-        </a-space>
-      </template>
-
-      <a-alert type="info" show-icon :message="t('plan.inheritHint')" class="oknte-plan-hint" />
-
-      <ConfigEditor
-        :disabled="disabled"
-        :key="slot.day"
-        :panel="panel"
-        :detail="slot"
-        :changes="changes"
-        :invalid="invalid"
-        plan
-        @change="draft.change"
-        @inherit="draft.inherit"
-        @invalid="draft.markInvalid"
-      />
-
-      <a-alert
-        v-if="hasInvalid"
-        type="error"
-        show-icon
-        :message="t('fields.invalidJson')"
-        style="margin-top: 12px"
-      />
-    </SectionCard>
+          <span v-else-if="fieldDisabled(day, key)" class="not-applicable">—</span>
+          <div v-else class="oknte-plan-cell">
+            <a-input-number
+              v-if="NUMBER_COLUMNS.has(key)"
+              size="small"
+              :bordered="false"
+              class="oknte-plan-field"
+              :value="numberDraftOf(day, key)"
+              :min="definitionOf(day, key)?.min ?? 0"
+              :max="definitionOf(day, key)?.max ?? undefined"
+              :placeholder="t('plan.inherit')"
+              :aria-label="`${dayLabel(day)} ${title}`"
+              :disabled="disabled || !catalogReady"
+              @change="(value: number | string | null) => stageNumber(day, key, value)"
+              @blur="commitNumber(day, key)"
+              @press-enter="commitNumber(day, key)"
+            />
+            <a-select
+              v-bind="selectPopupProps"
+              v-else
+              size="small"
+              :bordered="false"
+              class="oknte-plan-field"
+              :value="textOf(day, key)"
+              :options="optionsOf(day, key)"
+              :placeholder="t('plan.inherit')"
+              :aria-label="`${dayLabel(day)} ${title}`"
+              :disabled="disabled || !catalogReady"
+              @change="
+                (val: unknown) =>
+                  isAnomalyColumn(key)
+                    ? editActivity(day, val)
+                    : editField(day, key, val)
+              "
+            />
+          </div>
+        </template>
+      </a-table>
+    </template>
+    <PlanDetail
+      v-else
+      :key="slot.day"
+      :panel="panel"
+      :detail="slot"
+      :day-label="dayLabel(slot.day)"
+      :changes="changes"
+      :invalid="invalid"
+      :has-invalid="hasInvalid"
+      :disabled="disabled"
+      :working="working"
+      @back="closeDetail"
+      @reset="resetDay"
+      @change="updateOverride"
+      @inherit="inheritOverride"
+      @invalid="markInvalid"
+    />
   </a-form>
 </template>
 
 <style scoped>
-.oknte-plan-scroll {
-  overflow-x: auto;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-  background: var(--ant-color-bg-container);
+.oknte-plan-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
-
-.oknte-plan-table {
-  width: 100%;
-  border-collapse: collapse;
+.oknte-plan-cell {
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
 }
-
-.oknte-plan-table :is(th, td) {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ant-color-border-secondary);
-  border-right: 1px solid var(--ant-color-border-secondary);
-  text-align: center;
-  vertical-align: middle;
+.oknte-plan-cell:focus-within {
+  border-color: var(--ant-color-primary);
 }
-
-.oknte-plan-table :is(th, td):last-child {
-  border-right: none;
-}
-
-.oknte-plan-table tbody tr:last-child :is(th, td) {
-  border-bottom: none;
-}
-
-.oknte-plan-table thead th,
-.oknte-plan-table tbody th {
-  background: var(--ant-color-fill-quaternary);
-  color: var(--ant-color-text);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.oknte-plan-day {
-  width: 84px;
-}
-
-.oknte-plan-weekly {
-  width: 260px;
-}
-
-.oknte-plan-detail {
-  width: 96px;
-}
-
-.oknte-plan-row-current th {
-  color: var(--ant-color-primary);
-}
-
 .oknte-plan-field {
   width: 100%;
   min-width: 0;
+}
+.not-applicable {
+  color: var(--ant-color-text-tertiary);
+}
+:deep(.oknte-current-row) .oknte-day {
+  color: var(--ant-color-primary);
 }
 </style>
