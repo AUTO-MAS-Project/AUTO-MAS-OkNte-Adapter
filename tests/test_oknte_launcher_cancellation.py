@@ -7,9 +7,8 @@ from threading import Event
 from uuid import uuid4
 
 import pytest
-from app.task.client import ClientProcess
-from app.task.game import GameSession, current_game_session
 
+from app.task.client import ClientProcess
 from auto_mas_oknte_adapter.auto_proxy import AutoProxyTask
 from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
 from auto_mas_oknte_adapter.tools import launcher_start
@@ -52,16 +51,9 @@ async def test_native_launcher_path_does_not_start_game_without_bound_client(tmp
     account = await activate_config(OkNteUserConfig())
     user_id = uuid4()
     _, script, user = await create_runtime_tree(user_id=str(user_id))
-    session = GameSession(script, config)
-    await session.select()
-    token = current_game_session.set(session)
-    try:
-        proxy = build_worker(
-            AutoProxyTask, script, user, config, account, game=ClientProcess()
-        )
-        proxy.script_config_path = tmp_path
-        with pytest.raises(RuntimeError, match="请绑定异环客户端"):
-            await proxy._mas_launch_game_before_task()
-    finally:
-        current_game_session.reset(token)
-        await session.release()
+    proxy = build_worker(
+        AutoProxyTask, script, user, config, account, game=ClientProcess(device=None)
+    )
+    proxy.script_config_path = tmp_path
+    with pytest.raises(RuntimeError, match="请绑定异环客户端"):
+        await proxy._mas_launch_game_before_task()

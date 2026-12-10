@@ -68,7 +68,6 @@ class Plugin(ScriptAdapterPlugin):
         ),
         restore_pools=tuple(RESTORE_POOLS),
         desktop_session_check=desktop_session_check,
-        game_kinds=("client",),
         activity_game="nte",
     )
 

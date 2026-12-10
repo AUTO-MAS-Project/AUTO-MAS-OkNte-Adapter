@@ -21,7 +21,7 @@ from copy import deepcopy
 from pathlib import Path as NativePath
 from typing import Annotated, Any, ClassVar, Literal
 
-from auto_mas_core import DesktopSessionRunFields, ScriptEntry
+from auto_mas_core import DesktopSessionRunFields, GameBinding, ScriptEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -29,6 +29,7 @@ from auto_mas_core.host.config import (
     Virtual,
     collection,
     ui,
+    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.config_types import (
@@ -107,8 +108,20 @@ def _merge_collection_payload(
 class OkNteConfig(ScriptEntry):
     """OK-NTE 配置（ok-script 线）"""
 
+    game: Annotated[
+        GameBinding,
+        ui(
+            visibility=lambda entry: (
+                UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
+            )
+        ),
+    ] = Field(default_factory=GameBinding)
+
     related_config: ClassVar = {}
-    ui_native_session = "config"
+
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
 
     class GameFields(ConfigGroup):
         AccountSwitch: bool = Field(

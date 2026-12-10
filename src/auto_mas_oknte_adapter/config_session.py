@@ -53,13 +53,15 @@ logger = get_logger("OK-NTE 脚本设置")
 class OkNteSessionMixin:
     """OK-NTE 原生 GUI 会话生命周期（配置编辑与只读查看共用）。"""
 
-    def __init__(self, expander, user, config: OkNteUserConfig | None):
-        super().__init__(expander, user, config)
+    def __init__(self, expander, user, config: OkNteUserConfig | None, *, device=None):
+        super().__init__(expander, user, config, device=device)
         self.script_config: OkNteConfig = expander.script_config
         self.cur_user_item = user
         self.cur_user_config = config
         self.cur_user_uid = (
-            "Default" if user.info.user_id in ("default", "Default") else user.info.user_id
+            "Default"
+            if user.info.user_id in ("default", "Default")
+            else user.info.user_id
         )
         self.view_only = self.mode == TaskMode.SCRIPT_VIEW
         self._gui_started = False
@@ -248,7 +250,9 @@ class OkNteSessionMixin:
                 if not await process.kill_process(exe):
                     logger.warning(f"未能完整清理 OK-NTE 进程，将复核退出状态: {exe}")
             except Exception as exc:
-                logger.opt(exception=True).warning(f"中止 OK-NTE 进程失败: {exe} ({exc})")
+                logger.opt(exception=True).warning(
+                    f"中止 OK-NTE 进程失败: {exe} ({exc})"
+                )
 
 
 class ScriptConfigTask(OkNteSessionMixin, ScriptConfigWorker):

@@ -8,6 +8,10 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from packaging.requirements import Requirement
+
 from app.api import plugin_router
 from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
@@ -19,9 +23,6 @@ from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
 from app.plugin.runtime.metadata import parse_to_plugin_meta, parse_to_plugin_record
 from app.plugin.types import PluginState
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
-from packaging.requirements import Requirement
 
 NAME = "oknte_adapter"
 MODULE = "auto_mas_oknte_adapter"
@@ -193,7 +194,10 @@ async def test_three_editor_blocks_and_restore_targets(editor):
     user_ui = config_editor_context(user)
     assert user_ui.blocks is None
     assert user_ui.frontendSurfaces == {"user": user_mount}
-    assert user_ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     plan_ui = config_editor_context(plan)
     assert plan_ui.blocks is None
     assert plan_ui.frontendSurfaces == {"plan": plan_mount}

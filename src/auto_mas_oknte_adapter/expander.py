@@ -65,8 +65,8 @@ class OkNteExpander(UserExpander[OkNteConfig]):
 
     maintenance_message = "异环正在维护"
 
-    def __init__(self, script, config: OkNteConfig):
-        super().__init__(script, config)
+    def __init__(self, script, config: OkNteConfig, *, device=None):
+        super().__init__(script, config, device=device)
         self.user_config: ConfigCollection[OkNteUserConfig] = config.users
         self.begin_time = ""
         self.temp_path: Path | None = None
@@ -131,7 +131,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         if script_config.Game.Enabled and (
             script_config.Game.LaunchBeforeTask or script_config.Game.CloseOnFinish
         ):
-            self.game_manager = ClientProcess()
+            self.game_manager = ClientProcess(device=self.device)
 
         script_config_path = script_config.Script.ConfigPath
         if script_config_path is None:
@@ -173,15 +173,15 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             )
 
     def build_worker(
-        self, user: TaskUserItem, config: OkNteUserConfig | None
+        self, user: TaskUserItem, config: OkNteUserConfig | None, *, device=None
     ) -> ModeWorker:
         mode = self.task_info.mode
         if mode == TaskMode.AUTO_PROXY:
-            return AutoProxyTask(self, user, config)
+            return AutoProxyTask(self, user, config, device=device)
         if mode == TaskMode.SCRIPT_CONFIG:
-            return ScriptConfigTask(self, user, config)
+            return ScriptConfigTask(self, user, config, device=device)
         if mode == TaskMode.SCRIPT_VIEW:
-            return ScriptViewTask(self, user, config)
+            return ScriptViewTask(self, user, config, device=device)
         raise ValueError(f"不支持的任务模式: {mode}")
 
     async def spawn(self, child: ModeWorker) -> None:
