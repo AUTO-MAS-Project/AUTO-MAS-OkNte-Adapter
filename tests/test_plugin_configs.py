@@ -207,3 +207,92 @@ async def test_batch_prevalidates_before_writing_and_reports_committed_files(
         == 180
     )
     assert (quick / second).read_bytes() == before_second
+
+
+def test_plugin_static_discovery_unwraps_tr_and_reads_name_constant(tmp_path):
+    runtime = tmp_path / "installed"
+    plugin = runtime / "ok_tasks" / "i18n_demo"
+    plugin.mkdir(parents=True)
+    native = runtime / "configs"
+    native.mkdir()
+    write_json(
+        plugin / "manifest.json",
+        {
+            "script_name": "Demo Pack",
+            "tasks": [
+                ["tasks.py", "TranslatedTask"],
+                ["tasks.py", "ConstNameTask"],
+            ],
+        },
+    )
+    (plugin / "tasks.py").write_text(
+        "class TranslatedTask(BaseTask):\n"
+        "    def __init__(self, *args, **kwargs):\n"
+        '        self.name = self.tr("Custom Plugin Task")\n'
+        '        self.default_config = {"enabled": True}\n'
+        '        self.config_description = {"enabled": self.tr("Enable task")}\n'
+        "\n"
+        "class ConstNameTask(BaseTask):\n"
+        '    NAME = "常量命名任务"\n'
+        '    default_config = {"count": 1}\n',
+        encoding="utf-8",
+    )
+
+    catalog = discover_plugin_configs(runtime_root=runtime, native_config_dir=native)
+    translated = catalog.get_entry("TranslatedTask.json")
+    const_named = catalog.get_entry("ConstNameTask.json")
+    assert translated is not None
+    assert const_named is not None
+
+    labels = {
+        "Custom Plugin Task": "自定义插件任务",
+        "Enable task": "启用任务",
+    }
+    assert translated.display_name == "Custom Plugin Task"
+    assert translated.translated_display_name(labels) == "自定义插件任务"
+    assert translated.translated_display_name({}) == "Custom Plugin Task"
+    assert const_named.translated_display_name(labels) == "常量命名任务"
+
+    fields = build_plugin_fields(
+        filename=translated.filename,
+        data={"enabled": True},
+        catalog=catalog,
+        option_labels=labels,
+    )
+    assert fields[0]["description"] == "启用任务"
+
+
+@pytest.mark.asyncio
+async def test_file_mode_unclassified_config_uses_oknte_translation(
+    tmp_path, monkeypatch
+):
+    runtime = tmp_path / "runtime"
+    lc_messages = runtime / "i18n" / "zh_CN" / "LC_MESSAGES"
+    lc_messages.mkdir(parents=True)
+    (lc_messages / "ok.po").write_text(
+        'msgid "LoosePluginTask"\nmsgstr "松散插件任务"\n',
+        encoding="utf-8",
+    )
+    config_file = tmp_path / "external" / "LoosePluginTask.json"
+    config_file.parent.mkdir(parents=True)
+    write_json(config_file, {"flag": True})
+
+    scripts = ConfigCollection.build([OkNteConfig])
+    await scripts.activate()
+    sid = scripts.add(
+        OkNteConfig,
+        payload={
+            "Info": {"RootPath": runtime},
+            "Script": {"ConfigPath": config_file, "ConfigPathMode": "File"},
+        },
+    )
+    await scripts.commit()
+    users = scripts[sid].users
+    uid = users.add(OkNteUserConfig)
+    await users.commit()
+    monkeypatch.setattr(Config, "ScriptConfig", scripts)
+
+    files, _, _ = api_service.list_configs(str(sid), str(uid))
+    assert len(files) == 1
+    assert files[0]["filename"] == "LoosePluginTask.json"
+    assert files[0]["displayName"] == "松散插件任务"
