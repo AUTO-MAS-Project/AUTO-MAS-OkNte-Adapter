@@ -764,6 +764,68 @@ def test_cinema_retry_when_other_task_is_exempt(
 
 
 @pytest.mark.parametrize(
+    "other_claim_error",
+    [
+        "DailyClaimTask:领取失败: 邮件",
+        "DailyClaimTask:领取失败：邮件奖励",
+        "DailyClaimTask:无法找到环期任务面板",
+        "2026-12-10 15:00:00,000 ERROR TaskExecutor DailyClaimTask:无法找到邮件面板",
+    ],
+)
+def test_claim_mixed_error_is_not_exempt_and_blocks_cinema_stop_retry(
+    other_claim_error,
+):
+    cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
+    claim_before = _failed_task("日常领取", other_claim_error, _NO_CLAIM_REWARD)
+    claim_after = _failed_task("日常领取", _NO_CLAIM_REWARD, other_claim_error)
+    for claim in (claim_before, claim_after):
+        result = proxy_module._analyze_oknte_daily_log(
+            _daily_round(cinema + claim, failed=["影院约会", "日常领取"], success=[]),
+            daily_activity_required=True,
+        )
+        assert result.error == _FAILURE_PREFIX + "日常领取、影院约会"
+        assert not result.cinema_only
+        assert not result.stop_retry
+
+
+def test_localized_summary_unifies_task_identity_with_chinese_details():
+    exempt_hunter = _failed_task("异象追猎", "info_set 当前体力 59", "体力不足，退出")
+    exempt_only = proxy_module._analyze_oknte_daily_log(
+        _daily_round(exempt_hunter, failed=["Anomaly Hunts"], success=["Daily Claim"]),
+        daily_activity_required=True,
+    )
+    assert exempt_only.error is None
+    assert not exempt_only.stop_retry
+
+    real_failure = proxy_module._analyze_oknte_daily_log(
+        _daily_round(
+            _failed_task("异象家具"),
+            failed=["Anomaly Furniture"],
+            success=["Daily Claim"],
+        ),
+        daily_activity_required=True,
+    )
+    assert real_failure.error == _FAILURE_PREFIX + "异象家具"
+    assert not real_failure.stop_retry
+
+    cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
+    cinema_with_exempt = proxy_module._analyze_oknte_daily_log(
+        _daily_round(
+            cinema + exempt_hunter,
+            failed=["Cinema Date", "Anomaly Hunts"],
+            success=["Daily Claim"],
+        ),
+        daily_activity_required=True,
+    )
+    assert (
+        cinema_with_exempt.error
+        == "仅影院约会失败，已停止整轮重试（未识别到可选约会角色）"
+    )
+    assert cinema_with_exempt.cinema_only
+    assert cinema_with_exempt.stop_retry
+
+
+@pytest.mark.parametrize(
     ("old", "new"),
     [
         ("info_set failed ['影院约会']", "info_set failed []"),

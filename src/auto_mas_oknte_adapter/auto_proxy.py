@@ -205,8 +205,137 @@ class _OkNteDailyResult:
     stop_retry: bool = False
 
 
+_OKNTE_DAILY_NAME_ALIASES: dict[str, str] = {
+    alias: canonical
+    for canonical, aliases in (
+        (
+            "异象巡礼",
+            (
+                "Anomaly Pilgrimage",
+                "異象巡禮",
+                "異象巡礼",
+                "이상 순례",
+                "Peregrinación de anomalías",
+                "Peregrinação de anomalias",
+            ),
+        ),
+        (
+            "异象界域",
+            (
+                "Anomaly Zone",
+                "異象界域",
+                "アノマリーゾーン",
+                "아노말리 존",
+                "Zona de Anomalías",
+                "Zona de Anomalias",
+            ),
+        ),
+        (
+            "异象追猎",
+            (
+                "Anomaly Hunts",
+                "異象追獵",
+                "異象ハント",
+                "이소 추적",
+                "Caza de anomalías",
+                "Caça às Anomalias",
+            ),
+        ),
+        ("一咖舍", ("Cafe", "カフェ", "카페", "Cafetería", "Cafeteria")),
+        (
+            "日常领取",
+            (
+                "Daily Claim",
+                "日常領取",
+                "デイリー受取",
+                "일일 수령",
+                "Reclamación diaria",
+                "Resgate Diário",
+            ),
+        ),
+        (
+            "影院约会",
+            (
+                "Cinema Date",
+                "影院約會",
+                "映画館デート",
+                "영화관 데이트",
+                "Cita en el cine",
+                "Encontro no Cinema",
+            ),
+        ),
+        (
+            "喷泉签到",
+            (
+                "Fountain Check-in",
+                "噴泉簽到",
+                "噴水サインイン",
+                "분수 출석 체크",
+                "Registro de fuente",
+                "Check-in da Fonte",
+            ),
+        ),
+        (
+            "异象家具",
+            (
+                "Anomaly Furniture",
+                "異象家具",
+                "アノマリー家具",
+                "아노말리 가구",
+                "Muebles de anomalía",
+                "Móveis de Anomalia",
+            ),
+        ),
+        (
+            "羁遇赠礼",
+            (
+                "Bond Gifts",
+                "羈遇贈禮",
+                "絆の贈り物",
+                "인연 선물",
+                "Regalos de vínculo",
+                "Presentes de vínculo",
+            ),
+        ),
+        (
+            "商店购买",
+            (
+                "Store Purchase",
+                "商店購買",
+                "ショップ購入",
+                "상점 구매",
+                "Compra en tienda",
+                "Compra na loja",
+            ),
+        ),
+    )
+    for alias in aliases
+}
+_OKNTE_DAILY_CLAIM_OTHER_ERROR_MARKERS = (
+    "领取失败:",
+    "领取失败：",
+    "无法找到邮件面板",
+    "无法找到环期任务面板",
+    "DailyClaimTask error",
+)
+
+
 def _oknte_daily_name(name: str) -> str:
-    return {"Cinema Date": "影院约会", "Daily Claim": "日常领取"}.get(name, name)
+    return _OKNTE_DAILY_NAME_ALIASES.get(name, name)
+
+
+def _is_oknte_claim_no_reward_only(lines: list[str]) -> bool:
+    """确认日常领取段内仅因活跃度无奖励失败，未夹杂邮件/环期等其他领取错误。"""
+    has_no_reward = False
+    for line in lines:
+        if _push_log.DAILY_CLAIM_NO_REWARD in line:
+            has_no_reward = True
+            continue
+        if any(
+            marker in line for marker in _OKNTE_DAILY_CLAIM_OTHER_ERROR_MARKERS
+        ) or re.search(r"\bERROR\b", line):
+            return False
+    return has_no_reward
 
 
 def _parse_oknte_daily_summary(raw: str) -> list[str] | None:
@@ -313,6 +442,11 @@ def _analyze_oknte_daily_log(
         summary = _OKNTE_DAILY_ROUTINE_SUMMARY_RE.search(line)
         task_event = _OKNTE_DAILY_ROUTINE_TASK_RE.search(line)
         if summary:
+            if (
+                task_start in _push_log.DAILY_CLAIM_NODES
+                and _is_oknte_claim_no_reward_only(task_lines)
+            ):
+                claim_no_reward = True
             kind, raw = summary.groups()
             summaries.append((kind, _parse_oknte_daily_summary(raw or "")))
         elif task_event:
@@ -338,24 +472,33 @@ def _analyze_oknte_daily_log(
                 claimed = (
                     name in _push_log.DAILY_CLAIM_NODES
                     and task_start in _push_log.DAILY_CLAIM_NODES
-                    and _push_log.DAILY_CLAIM_NO_REWARD in segment
+                    and _is_oknte_claim_no_reward_only(task_lines)
                 )
+                if claimed:
+                    claim_no_reward = True
                 if not insufficient and not claimed:
                     failures.setdefault(name, None)
                 if name == "影院约会":
                     cinema_segments.append(segment if name == task_start else None)
+            elif (
+                event == "任务完成"
+                and name in _push_log.DAILY_CLAIM_NODES
+                and task_start in _push_log.DAILY_CLAIM_NODES
+                and _is_oknte_claim_no_reward_only(task_lines)
+            ):
+                claim_no_reward = True
         else:
             if task_start is not None:
                 task_lines.append(line)
-                if (
-                    task_start in _push_log.DAILY_CLAIM_NODES
-                    and _push_log.DAILY_CLAIM_NO_REWARD in line
-                ):
-                    claim_no_reward = True
             continue
 
         task_start = None
         task_lines = []
+
+    if task_start in _push_log.DAILY_CLAIM_NODES and _is_oknte_claim_no_reward_only(
+        task_lines
+    ):
+        claim_no_reward = True
 
     failed_summaries = [items for kind, items in summaries if kind == "failed"]
     for items in failed_summaries:
@@ -392,7 +535,7 @@ def _analyze_oknte_daily_log(
 
     # 旧日志没有任务段时，在当前轮次范围内查找无奖励提示。
     if not has_task_start:
-        claim_no_reward = _push_log.DAILY_CLAIM_NO_REWARD in log
+        claim_no_reward = _is_oknte_claim_no_reward_only(log.splitlines())
     if routine_start:
         claim_lists = [
             items for kind, items in summaries if kind != "failed" and items is not None
@@ -410,7 +553,7 @@ def _analyze_oknte_daily_log(
         if skipped:
             claim_lists.append(_parse_oknte_info_list(skipped[-1]))
         if claim_no_reward or any(
-            name in _push_log.DAILY_CLAIM_NODES
+            _oknte_daily_name(name) in _push_log.DAILY_CLAIM_NODES
             for items in claim_lists
             for name in items
         ):
