@@ -1,8 +1,9 @@
 import asyncio
+import json
 import re
 import uuid
 from datetime import datetime, timedelta
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from app.core import Notify, Publisher
@@ -16,6 +17,7 @@ from auto_mas_oknte_adapter import auto_proxy as proxy_module
 from auto_mas_oknte_adapter.auto_proxy import AutoProxyTask
 from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
 from auto_mas_oknte_adapter.expander import OkNteExpander
+from auto_mas_oknte_adapter.push_log import OKNTE_PUSH_RULES, oknte_resolve
 from tests.support import activate_config, build_worker, create_runtime_tree
 
 
@@ -635,6 +637,9 @@ def _daily_round(
 
 _NO_CINEMA_TARGET = "CinemaDateTask:未找到任何可选目标"
 _NO_CLAIM_REWARD = "无法找到活跃度奖励领取框"
+_ACTIVITY_CLAIMED = "DailyClaimTask:活跃度奖励已领取"
+_CLAIM_START = "DailyRoutineTask:开始任务: 日常领取"
+_CLAIM_DONE = "DailyRoutineTask:任务完成: 日常领取"
 _FAILURE_PREFIX = "OK-NTE 日常任务失败: "
 
 
@@ -688,7 +693,11 @@ def test_daily_stamina_exemption(name, readings, exit_hint, same_segment, exempt
 @pytest.mark.parametrize(
     ("details", "failed", "expected"),
     [
-        (_failed_task("Daily Claim", _NO_CLAIM_REWARD), ["日常领取"], None),
+        (
+            _failed_task("Daily Claim", _NO_CLAIM_REWARD),
+            [],
+            _FAILURE_PREFIX + "日常领取",
+        ),
         (
             "DailyRoutineTask:开始任务: 委托\n"
             + _NO_CLAIM_REWARD
@@ -701,12 +710,16 @@ def test_daily_stamina_exemption(name, readings, exit_hint, same_segment, exempt
             [],
             "OK-NTE 日常任务未完成日常领取",
         ),
-        (_NO_CLAIM_REWARD + "\n", [], None),
+        (_NO_CLAIM_REWARD + "\n", [], "OK-NTE 日常任务未完成日常领取"),
         (
-            "DailyRoutineTask:开始任务: 日常领取\n"
-            "DailyRoutineTask:任务完成: 日常领取\n" + _NO_CLAIM_REWARD + "\n",
+            f"{_CLAIM_START}\n{_ACTIVITY_CLAIMED}\n{_CLAIM_DONE}\n",
             [],
-            "OK-NTE 日常任务未完成日常领取",
+            None,
+        ),
+        (
+            f"{_CLAIM_DONE}\n" + _failed_task("日常领取", _NO_CLAIM_REWARD),
+            [],
+            _FAILURE_PREFIX + "日常领取",
         ),
     ],
 )
@@ -714,6 +727,44 @@ def test_daily_claim_exemption_is_scoped(details, failed, expected):
     log = _daily_round(details, failed=failed, success=[])
     result = proxy_module._analyze_oknte_daily_log(log, daily_activity_required=True)
     assert result.error == expected
+
+
+@pytest.mark.parametrize("claim_required", [False, True], ids=["disabled", "missing"])
+async def test_effective_daily_claim_config_controls_verdict(
+    stall_proxy, tmp_path, monkeypatch, claim_required
+):
+    proxy = stall_proxy
+    assert proxy.daily_claim_required is True
+    proxy.native_base = True
+    proxy.script_config_path = tmp_path / "configs"
+    proxy.script_config_path.mkdir()
+    items = [] if claim_required else [{"id": "daily_claim", "enabled": False}]
+    routine = proxy.script_config_path / "DailyRoutineTask.json"
+    routine.write_text(json.dumps({"Routine Items": items}), encoding="utf-8")
+    monkeypatch.setattr(proxy_module, "user_uses_quick_config", lambda _: False)
+    monkeypatch.setattr(proxy.oknte_process_manager, "kill", AsyncMock())
+    monkeypatch.setattr(
+        proxy.oknte_process_manager, "confirm_stopped", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(process, "kill_process", AsyncMock())
+
+    await proxy.set_oknte()
+
+    assert proxy.daily_claim_required is claim_required
+    proxy.task_index = 2
+    now = datetime.now().astimezone()
+    proxy.cur_user_log = await proxy.cur_user_item.add_log_record(now, LogRecord())
+    await proxy.check_log([_daily_round(success=[]), "END:42\n"], now)
+    assert proxy.cur_user_item.status == ("异常" if claim_required else "完成")
+    if claim_required:
+        assert proxy.cur_user_log.status == "OK-NTE 日常任务未完成日常领取"
+    else:
+        incomplete = proxy_module._analyze_oknte_daily_log(
+            _daily_round(success=[], end=False),
+            daily_activity_required=proxy.daily_activity_required,
+            daily_claim_required=False,
+        )
+        assert incomplete.error == "OK-NTE 日常任务未完成日常领取"
 
 
 @pytest.mark.parametrize(
@@ -765,11 +816,7 @@ def test_cinema_retry_when_other_task_is_exempt(
 
 def test_cinema_stop_retry_splits_confirmed_claim_from_missing_reward_box():
     cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
-    confirmed_claim = (
-        "DailyRoutineTask:开始任务: 日常领取\n"
-        "DailyClaimTask:活跃度奖励已领取\n"
-        "DailyRoutineTask:任务完成: 日常领取\n"
-    )
+    confirmed_claim = f"{_CLAIM_START}\n{_ACTIVITY_CLAIMED}\n{_CLAIM_DONE}\n"
     confirmed = proxy_module._analyze_oknte_daily_log(
         _daily_round(
             cinema + confirmed_claim, failed=["影院约会"], success=["日常领取"]
@@ -785,7 +832,7 @@ def test_cinema_stop_retry_splits_confirmed_claim_from_missing_reward_box():
         _daily_round(cinema + missing_box, failed=["影院约会", "日常领取"], success=[]),
         daily_activity_required=True,
     )
-    assert unconfirmed.error == _FAILURE_PREFIX + "影院约会"
+    assert unconfirmed.error == _FAILURE_PREFIX + "日常领取、影院约会"
     assert not unconfirmed.cinema_only
     assert not unconfirmed.stop_retry
 
@@ -794,25 +841,58 @@ def test_cinema_stop_retry_splits_confirmed_claim_from_missing_reward_box():
     "other_claim_error",
     [
         "DailyClaimTask:领取失败: 邮件",
-        "DailyClaimTask:领取失败：邮件奖励",
         "DailyClaimTask:无法找到环期任务面板",
-        "2026-12-10 15:00:00,000 ERROR TaskExecutor DailyClaimTask:无法找到邮件面板",
     ],
 )
 def test_claim_mixed_error_is_not_exempt_and_blocks_cinema_stop_retry(
     other_claim_error,
 ):
     cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
-    claim_before = _failed_task("日常领取", other_claim_error, _NO_CLAIM_REWARD)
-    claim_after = _failed_task("日常领取", _NO_CLAIM_REWARD, other_claim_error)
-    for claim in (claim_before, claim_after):
-        result = proxy_module._analyze_oknte_daily_log(
-            _daily_round(cinema + claim, failed=["影院约会", "日常领取"], success=[]),
-            daily_activity_required=True,
-        )
-        assert result.error == _FAILURE_PREFIX + "日常领取、影院约会"
-        assert not result.cinema_only
-        assert not result.stop_retry
+    claim = _failed_task("日常领取", _ACTIVITY_CLAIMED, other_claim_error)
+    result = proxy_module._analyze_oknte_daily_log(
+        _daily_round(cinema + claim, failed=["影院约会", "日常领取"], success=[]),
+        daily_activity_required=True,
+    )
+    assert result.error == _FAILURE_PREFIX + "日常领取、影院约会"
+    assert not result.cinema_only
+    assert not result.stop_retry
+    assert _resolve_push_details(claim) == ["❌ 失败: 日常领取"]
+
+
+def _resolve_push_details(log):
+    pipeline = proxy_module.log_box.LogPipeline()
+    for rule in OKNTE_PUSH_RULES:
+        pipeline.add_rule(*rule)
+    pipeline.postprocessors.append(oknte_resolve)
+    for line in log.splitlines():
+        pipeline.feed(line)
+    return [entry.text for entry in pipeline.finish()]
+
+
+@pytest.mark.parametrize(
+    ("retry", "expected"),
+    [
+        (f"{_CLAIM_START}\n{_CLAIM_DONE}\n", ["✅ 成功: 日常领取"]),
+        (_failed_task("日常领取", _NO_CLAIM_REWARD), ["❌ 失败: 日常领取"]),
+    ],
+)
+def test_claim_push_marker_does_not_leak_into_retry(retry, expected):
+    first = _daily_round(f"{_CLAIM_START}\n{_ACTIVITY_CLAIMED}\n{_CLAIM_DONE}\n")
+    assert _resolve_push_details(first + _daily_round(retry)) == expected
+
+
+def test_claim_push_marker_on_interrupted_round_creates_no_node():
+    interrupted = (
+        f"DailyRoutineTask:开始执行日常任务\n{_CLAIM_START}\n{_ACTIVITY_CLAIMED}\n"
+    )
+    assert _resolve_push_details(interrupted + _daily_round(success=[])) == []
+    assert _resolve_push_details(
+        interrupted
+        + _daily_round(success=[]).replace("skipped []", "skipped ['日常领取']")
+    ) == ["⏭ 跳过: 日常领取"]
+    assert _resolve_push_details(interrupted + _daily_round(f"{_CLAIM_DONE}\n")) == [
+        "✅ 成功: 日常领取"
+    ]
 
 
 def test_localized_summary_unifies_task_identity_with_chinese_details():
@@ -904,9 +984,7 @@ def test_incomplete_cinema_evidence_keeps_generic_failure(old, new):
             _FAILURE_PREFIX + "委托",
         ),
         (
-            _daily_round(
-                _failed_task("日常领取", _NO_CLAIM_REWARD), failed=["日常领取"]
-            ),
+            _daily_round(f"{_CLAIM_START}\n{_ACTIVITY_CLAIMED}\n{_CLAIM_DONE}\n"),
             _daily_round(_failed_task("日常领取"), failed=["日常领取"]),
             _FAILURE_PREFIX + "日常领取",
         ),
@@ -1069,8 +1147,11 @@ async def test_startup_error_is_kept_in_history_without_runtime_logs(
 
 
 @pytest.mark.parametrize("mode", ["汇总", "逐条"])
+@pytest.mark.parametrize(
+    "already_claimed", [False, True], ids=["missing-reward-box", "already-claimed"]
+)
 async def test_final_report_keeps_real_failures_and_reconciles_stamina(
-    tmp_path, monkeypatch, mode
+    tmp_path, monkeypatch, mode, already_claimed
 ):
     log_path = tmp_path / "ok-script.log"
     log_path.write_text("任务失败: 上一账号\n", encoding="utf-8")
@@ -1100,9 +1181,11 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
     expander.history = TaskHistorySession(root)
 
     lines = [
-        "DailyRoutineTask:开始任务: 日常领取\n",
-        "无法找到活跃度奖励领取框\n",
-        "DailyRoutineTask:任务失败: 日常领取\n",
+        f"{_CLAIM_START}\n",
+        f"{_ACTIVITY_CLAIMED}\n" if already_claimed else f"{_NO_CLAIM_REWARD}\n",
+        f"{_CLAIM_DONE}\n"
+        if already_claimed
+        else "DailyRoutineTask:任务失败: 日常领取\n",
         "DailyRoutineTask:任务完成: 周本\n",
         "DailyRoutineTask:任务失败: 委托\n",
         "DailyRoutineTask:info_set skipped ['清扫']\n",
@@ -1133,6 +1216,8 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
     publish = AsyncMock()
     monkeypatch.setattr(Notify, "push_proxy_result", push_result)
     monkeypatch.setattr(Publisher, "send", publish)
+    detection = Mock()
+    monkeypatch.setattr(proxy_module, "point", detection)
 
     started = datetime.now().replace(microsecond=0)
     await expander.run()
@@ -1156,7 +1241,19 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
     }
     assert user.name in report.result
     assert user.result in report.result
-    assert "❌ 失败: 委托" in report.result
+    failures = "委托" if already_claimed else "日常领取、委托"
+    assert _FAILURE_PREFIX + failures in user.result
+    assert _FAILURE_PREFIX + failures in report.result
+    if already_claimed:
+        assert "✅ 成功: 日常领取（当日已领取）" in report.result
+        detection.assert_any_call(
+            ANY, "special", state="matched", key="oknte.activity_already_claimed"
+        )
+    else:
+        assert not any(
+            call.kwargs.get("key") == "oknte.activity_already_claimed"
+            for call in detection.call_args_list
+        )
     assert not any(
         call.kwargs.get("type") == protocol.TASK_NOTICE
         and call.kwargs["data"].level == "error"
@@ -1164,9 +1261,11 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
     )
     if mode == "汇总":
         assert script.log.splitlines()[-4:] == [
-            "✅ 成功: 周本",
-            "⏭ 跳过: 日常领取（当日已领取）, 清扫",
-            "❌ 失败: 委托",
+            "✅ 成功: 日常领取（当日已领取）, 周本"
+            if already_claimed
+            else "✅ 成功: 周本",
+            "⏭ 跳过: 清扫",
+            "❌ 失败: 委托" if already_claimed else "❌ 失败: 日常领取, 委托",
             "⚡ 剩余体力: 60",
         ]
         assert user._completion_details == tuple(script.log.splitlines()[-4:])
@@ -1174,7 +1273,9 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
         details = script.log.splitlines()[-5:]
         assert all(re.match(r"\d{2}:\d{2} - ", line) for line in details)
         assert [line.split(" - ", 1)[1] for line in details] == [
-            "⏭ 跳过: 日常领取（当日已领取）",
+            "✅ 成功: 日常领取（当日已领取）"
+            if already_claimed
+            else "❌ 失败: 日常领取",
             "✅ 成功: 周本",
             "❌ 失败: 委托",
             "⏭ 跳过: 清扫",
