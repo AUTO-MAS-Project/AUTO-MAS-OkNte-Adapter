@@ -434,8 +434,26 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "Successfully Executed Task, Exiting Game and App!\n",
             ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
-            None,
-            id="another-failure",
+            "OK-NTE 日常任务失败: 喷泉签到、影院约会",
+            id="another-failure-summary-only",
+        ),
+        pytest.param(
+            True,
+            "['日常领取']",
+            "['影院约会', '异象家具']",
+            True,
+            "",
+            True,
+            "Successfully Executed Task, Exiting Game and App!\n",
+            [
+                "CinemaDateTask:未找到任何可选目标\n",
+                "DailyRoutineTask:任务失败: 影院约会\n",
+                "DailyRoutineTask:开始任务: 异象家具\n",
+                "DailyRoutineTask:任务失败: 异象家具\n",
+            ],
+            2,
+            "OK-NTE 日常任务失败: 异象家具、影院约会",
+            id="another-failure-with-details",
         ),
         pytest.param(
             False,
@@ -447,7 +465,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "Successfully Executed Task, Exiting Game and App!\n",
             ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
-            None,
+            "OK-NTE 日常任务失败: 影院约会",
             id="missing-start",
         ),
         pytest.param(
@@ -460,7 +478,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "Successfully Executed Task, Exiting Game and App!\n",
             ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
-            None,
+            "OK-NTE 日常任务失败: 影院约会",
             id="missing-end",
         ),
         pytest.param(
@@ -473,7 +491,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "Successfully Executed Task, Exiting Game and App!\n",
             ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
-            None,
+            "OK-NTE 日常任务未确认正常结束",
             id="trailing-routine-log",
         ),
         pytest.param(
@@ -486,7 +504,7 @@ async def test_daily_result_checks_fatal_and_claim_after_configured_sign(
             "Successfully Executed Task, Exiting Game and App!\nResolution Error",
             ["CinemaDateTask:未找到任何可选目标，结束任务\n"],
             2,
-            None,
+            "OK-NTE 游戏分辨率不符合要求",
             id="fatal-log",
         ),
     ],
@@ -535,9 +553,10 @@ async def test_daily_retry_uses_complete_cinema_failure_summary(
         lines.append("DailyRoutineTask:开始执行日常任务\n")
     lines.append("DailyRoutineTask:开始任务: 影院约会\n")
     lines.extend(cinema_logs)
+    if "DailyRoutineTask:任务失败: 影院约会\n" not in cinema_logs:
+        lines.append("DailyRoutineTask:任务失败: 影院约会\n")
     lines.extend(
         [
-            "DailyRoutineTask:任务失败: 影院约会\n",
             f"DailyRoutineTask:info_set success {success}\n",
             f"DailyRoutineTask:info_set failed {failed}\n",
             "DailyRoutineTask:info_set skipped []\n",
@@ -582,10 +601,386 @@ async def test_daily_retry_uses_complete_cinema_failure_summary(
     assert startup.await_count == attempts
     assert cleanup.await_count == attempts
     assert user.status == "异常"
-    if expected_status is not None:
-        assert proxy.cur_user_log.status == expected_status
+    assert proxy.cur_user_log.status == expected_status
     if attempts == 1:
         assert proxy.cur_user_log.status in notice.await_args.args[0].message
+
+
+def _failed_task(name: str, *details: str) -> str:
+    return "\n".join(
+        [
+            f"DailyRoutineTask:开始任务: {name}",
+            *details,
+            f"DailyRoutineTask:任务失败: {name}\n",
+        ]
+    )
+
+
+def _daily_round(
+    details: str = "",
+    *,
+    failed: list[str] | None = None,
+    success: list[str] | None = None,
+    end: bool = True,
+) -> str:
+    return (
+        "DailyRoutineTask:开始执行日常任务\n"
+        + details
+        + f"DailyRoutineTask:info_set success {['日常领取'] if success is None else success!r}\n"
+        + f"DailyRoutineTask:info_set failed {failed or []!r}\n"
+        + "DailyRoutineTask:info_set skipped []\n"
+        + ("DailyRoutineTask:结束执行日常任务\n" if end else "")
+    )
+
+
+_NO_CINEMA_TARGET = "CinemaDateTask:未找到任何可选目标"
+_NO_CLAIM_REWARD = "无法找到活跃度奖励领取框"
+_FAILURE_PREFIX = "OK-NTE 日常任务失败: "
+
+
+@pytest.mark.parametrize("cinema_first", [True, False])
+def test_daily_failures_keep_detail_order_and_append_summary_items(cinema_first):
+    cinema = _failed_task("Cinema Date", _NO_CINEMA_TARGET)
+    others = _failed_task("异象家具") + _failed_task("委托") + _failed_task("异象家具")
+    log = _daily_round(
+        cinema + others if cinema_first else others + cinema,
+        failed=["每日签到", "影院约会", "委托", "Daily Claim", "日常领取", "每日签到"],
+    )
+    result = proxy_module._analyze_oknte_daily_log(log, daily_activity_required=True)
+    assert (
+        result.error == _FAILURE_PREFIX + "异象家具、委托、每日签到、日常领取、影院约会"
+    )
+    assert not result.stop_retry
+
+
+@pytest.mark.parametrize(
+    ("name", "readings", "exit_hint", "same_segment", "exempt"),
+    [
+        ("异象追猎", [60, 59], True, True, True),
+        ("异象追猎", [59, 60], True, True, False),
+        ("异象界域", [39], True, True, True),
+        ("异象界域", [40], True, True, False),
+        ("异象追猎", [0], True, True, False),
+        ("异象界域", [], True, True, False),
+        ("异象追猎", [59], False, True, False),
+        ("异象追猎", [59], True, False, False),
+    ],
+)
+def test_daily_stamina_exemption(name, readings, exit_hint, same_segment, exempt):
+    hints = [f"info_set 当前体力 {reading}" for reading in readings]
+    if exit_hint:
+        hints.append("体力不足，退出")
+    details = (
+        _failed_task(name, *hints)
+        if same_segment
+        else "DailyRoutineTask:开始任务: 其他任务\n"
+        + "\n".join(hints)
+        + "\n"
+        + _failed_task(name)
+    )
+    result = proxy_module._analyze_oknte_daily_log(
+        _daily_round(details, failed=[name]), daily_activity_required=True
+    )
+    assert result.error == (None if exempt else _FAILURE_PREFIX + name)
+    assert not result.stop_retry
+
+
+@pytest.mark.parametrize(
+    ("details", "failed", "expected"),
+    [
+        (_failed_task("Daily Claim", _NO_CLAIM_REWARD), ["日常领取"], None),
+        (
+            "DailyRoutineTask:开始任务: 委托\n"
+            + _NO_CLAIM_REWARD
+            + "\nDailyRoutineTask:任务失败: 日常领取\n",
+            ["日常领取"],
+            _FAILURE_PREFIX + "日常领取",
+        ),
+        (
+            "DailyRoutineTask:开始任务: 委托\n" + _NO_CLAIM_REWARD + "\n",
+            [],
+            "OK-NTE 日常任务未完成日常领取",
+        ),
+        (_NO_CLAIM_REWARD + "\n", [], None),
+        (
+            "DailyRoutineTask:开始任务: 日常领取\n"
+            "DailyRoutineTask:任务完成: 日常领取\n" + _NO_CLAIM_REWARD + "\n",
+            [],
+            "OK-NTE 日常任务未完成日常领取",
+        ),
+    ],
+)
+def test_daily_claim_exemption_is_scoped(details, failed, expected):
+    log = _daily_round(details, failed=failed, success=[])
+    result = proxy_module._analyze_oknte_daily_log(log, daily_activity_required=True)
+    assert result.error == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "details"),
+    [
+        ("异象追猎", ("info_set 当前体力 59", "体力不足，退出")),
+        ("异象界域", ("info_set 当前体力 39", "体力不足，退出")),
+    ],
+)
+@pytest.mark.parametrize(
+    ("cinema_reason", "detail", "stop"),
+    [
+        (_NO_CINEMA_TARGET, "未识别到可选约会角色", True),
+        ("CinemaDateTask:找到目标 娜娜莉 但不可用", "指定的约会角色当前不可选", True),
+        ("未知日志", "OK-NTE 未提供具体的失败原因", False),
+        (
+            "CinemaDateTask:影院约会准备失败, 重试已用尽",
+            "约会准备失败，OK-NTE 已用尽内部重试",
+            False,
+        ),
+        (
+            "CinemaDateTask:left_click fallback_target",
+            "已尝试备用角色，约会结果未确认",
+            False,
+        ),
+    ],
+)
+def test_cinema_retry_when_other_task_is_exempt(
+    name, details, cinema_reason, detail, stop
+):
+    cinema = _failed_task("影院约会", cinema_reason)
+    exempt = _failed_task(name, *details)
+    result = proxy_module._analyze_oknte_daily_log(
+        _daily_round(cinema + exempt, failed=["Cinema Date", name], success=[]),
+        daily_activity_required=True,
+    )
+    prefix = "仅影院约会失败，已停止整轮重试" if stop else _FAILURE_PREFIX + "影院约会"
+    assert result.error == f"{prefix}（{detail}）"
+    assert result.cinema_only
+    assert result.stop_retry is stop
+
+    result = proxy_module._analyze_oknte_daily_log(
+        _daily_round(cinema + exempt + _failed_task(name), failed=["影院约会", name]),
+        daily_activity_required=True,
+    )
+    assert result.error == _FAILURE_PREFIX + f"{name}、影院约会"
+    assert not result.stop_retry
+
+
+def test_cinema_stop_retry_splits_confirmed_claim_from_missing_reward_box():
+    cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
+    confirmed_claim = (
+        "DailyRoutineTask:开始任务: 日常领取\n"
+        "DailyClaimTask:活跃度奖励已领取\n"
+        "DailyRoutineTask:任务完成: 日常领取\n"
+    )
+    confirmed = proxy_module._analyze_oknte_daily_log(
+        _daily_round(
+            cinema + confirmed_claim, failed=["影院约会"], success=["日常领取"]
+        ),
+        daily_activity_required=True,
+    )
+    assert confirmed.error == "仅影院约会失败，已停止整轮重试（未识别到可选约会角色）"
+    assert confirmed.cinema_only
+    assert confirmed.stop_retry
+
+    missing_box = _failed_task("日常领取", _NO_CLAIM_REWARD)
+    unconfirmed = proxy_module._analyze_oknte_daily_log(
+        _daily_round(cinema + missing_box, failed=["影院约会", "日常领取"], success=[]),
+        daily_activity_required=True,
+    )
+    assert unconfirmed.error == _FAILURE_PREFIX + "影院约会"
+    assert not unconfirmed.cinema_only
+    assert not unconfirmed.stop_retry
+
+
+@pytest.mark.parametrize(
+    "other_claim_error",
+    [
+        "DailyClaimTask:领取失败: 邮件",
+        "DailyClaimTask:领取失败：邮件奖励",
+        "DailyClaimTask:无法找到环期任务面板",
+        "2026-12-10 15:00:00,000 ERROR TaskExecutor DailyClaimTask:无法找到邮件面板",
+    ],
+)
+def test_claim_mixed_error_is_not_exempt_and_blocks_cinema_stop_retry(
+    other_claim_error,
+):
+    cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
+    claim_before = _failed_task("日常领取", other_claim_error, _NO_CLAIM_REWARD)
+    claim_after = _failed_task("日常领取", _NO_CLAIM_REWARD, other_claim_error)
+    for claim in (claim_before, claim_after):
+        result = proxy_module._analyze_oknte_daily_log(
+            _daily_round(cinema + claim, failed=["影院约会", "日常领取"], success=[]),
+            daily_activity_required=True,
+        )
+        assert result.error == _FAILURE_PREFIX + "日常领取、影院约会"
+        assert not result.cinema_only
+        assert not result.stop_retry
+
+
+def test_localized_summary_unifies_task_identity_with_chinese_details():
+    exempt_hunter = _failed_task("异象追猎", "info_set 当前体力 59", "体力不足，退出")
+    exempt_only = proxy_module._analyze_oknte_daily_log(
+        _daily_round(exempt_hunter, failed=["Anomaly Hunts"], success=["Daily Claim"]),
+        daily_activity_required=True,
+    )
+    assert exempt_only.error is None
+    assert not exempt_only.stop_retry
+
+    real_failure = proxy_module._analyze_oknte_daily_log(
+        _daily_round(
+            _failed_task("异象家具"),
+            failed=["Anomaly Furniture"],
+            success=["Daily Claim"],
+        ),
+        daily_activity_required=True,
+    )
+    assert real_failure.error == _FAILURE_PREFIX + "异象家具"
+    assert not real_failure.stop_retry
+
+    cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
+    cinema_with_exempt = proxy_module._analyze_oknte_daily_log(
+        _daily_round(
+            cinema + exempt_hunter,
+            failed=["Cinema Date", "Anomaly Hunts"],
+            success=["Daily Claim"],
+        ),
+        daily_activity_required=True,
+    )
+    assert (
+        cinema_with_exempt.error
+        == "仅影院约会失败，已停止整轮重试（未识别到可选约会角色）"
+    )
+    assert cinema_with_exempt.cinema_only
+    assert cinema_with_exempt.stop_retry
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("info_set failed ['影院约会']", "info_set failed []"),
+        ("info_set failed ['影院约会']", "info_set failed ['影院约会', 42]"),
+        ("info_set failed ['影院约会']", "info_set failed [影院约会]"),
+        (
+            "info_set failed ['影院约会']",
+            "info_set failed ['影院约会']\nDailyRoutineTask:info_set failed 未完成",
+        ),
+        ("info_set success ['日常领取']", "info_set success [1]"),
+        ("info_set skipped []", "info_set skipped ('日常领取',)"),
+        (
+            "info_set skipped []",
+            "info_set skipped []\nDailyRoutineTask:info_set skipped []",
+        ),
+        (
+            "info_set failed ['影院约会']\nDailyRoutineTask:info_set skipped []",
+            "info_set skipped []\nDailyRoutineTask:info_set failed ['影院约会']",
+        ),
+        (
+            "任务失败: 影院约会",
+            "任务失败: 影院约会\nDailyRoutineTask:任务失败: Cinema Date",
+        ),
+        ("开始任务: 影院约会", "开始任务: 委托"),
+        ("DailyRoutineTask:结束执行日常任务\n", ""),
+    ],
+)
+def test_incomplete_cinema_evidence_keeps_generic_failure(old, new):
+    log = _daily_round(_failed_task("影院约会", _NO_CINEMA_TARGET), failed=["影院约会"])
+    result = proxy_module._analyze_oknte_daily_log(
+        log.replace(old, new), daily_activity_required=True
+    )
+    assert result.error == _FAILURE_PREFIX + "影院约会"
+    assert not result.cinema_only
+    assert not result.stop_retry
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "expected"),
+    [
+        (
+            _daily_round(_failed_task("异象家具"), failed=["异象家具"]),
+            _daily_round(),
+            None,
+        ),
+        (
+            _daily_round(),
+            _daily_round(_failed_task("委托"), failed=["委托"]),
+            _FAILURE_PREFIX + "委托",
+        ),
+        (
+            _daily_round(
+                _failed_task("日常领取", _NO_CLAIM_REWARD), failed=["日常领取"]
+            ),
+            _daily_round(_failed_task("日常领取"), failed=["日常领取"]),
+            _FAILURE_PREFIX + "日常领取",
+        ),
+        (
+            _daily_round(),
+            _daily_round(end=False) + "DailyRoutineTask error\n",
+            "OK-NTE 日常任务未确认正常结束",
+        ),
+        (_daily_round(), _daily_round(end=False), None),
+        (
+            _daily_round(),
+            "DailyRoutineTask:开始任务: 日常领取\n",
+            "OK-NTE 日常任务未确认正常结束",
+        ),
+        (
+            _daily_round(_failed_task("委托"), failed=["委托"]),
+            "DailyRoutineTask:cleanup\n",
+            _FAILURE_PREFIX + "委托",
+        ),
+        (_daily_round(), "DailyRoutineTask:cleanup\n", None),
+        (
+            _daily_round(
+                _failed_task("影院约会", _NO_CINEMA_TARGET), failed=["影院约会"]
+            ),
+            "DailyRoutineTask:cleanup\n",
+            _FAILURE_PREFIX + "影院约会",
+        ),
+        (
+            _daily_round(
+                _failed_task("影院约会", _NO_CINEMA_TARGET), failed=["影院约会"]
+            ),
+            _failed_task("日常领取"),
+            _FAILURE_PREFIX + "日常领取",
+        ),
+    ],
+)
+def test_daily_verdict_only_uses_latest_round(first, last, expected):
+    result = proxy_module._analyze_oknte_daily_log(
+        first + last, daily_activity_required=True
+    )
+    assert result.error == expected
+    assert not result.stop_retry
+
+
+def test_extra_or_malformed_failed_summary_keeps_valid_failures():
+    log = (
+        "DailyRoutineTask:开始执行日常任务\n"
+        "DailyRoutineTask:info_set success ['日常领取']\n"
+        "DailyRoutineTask:info_set failed ['委托']\n"
+        "DailyRoutineTask:info_set failed: count 1\n"
+        "DailyRoutineTask:info_set failed 未完成\n"
+        "DailyRoutineTask:info_set skipped []\n"
+        "DailyRoutineTask:结束执行日常任务\n"
+    )
+    result = proxy_module._analyze_oknte_daily_log(log, daily_activity_required=True)
+    assert result.error == _FAILURE_PREFIX + "委托"
+    assert not result.cinema_only
+    assert not result.stop_retry
+
+
+async def test_daily_summary_without_details_is_used_after_completion(stall_proxy):
+    proxy = stall_proxy
+    proxy.task_index = 2
+    now = datetime.now().astimezone()
+    proxy.cur_user_log = await proxy.cur_user_item.add_log_record(now, LogRecord())
+    await proxy.check_log(
+        [
+            "DailyRoutineTask:info_set failed ['Cinema Date', '异象家具']\n",
+            "END:42\n",
+        ],
+        now,
+    )
+    assert proxy.cur_user_log.status == _FAILURE_PREFIX + "异象家具、影院约会"
+    assert not proxy._stop_daily_retry
 
 
 @pytest.mark.asyncio
@@ -693,7 +1088,10 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
             },
         )
     )
-    uid = config.users.add(OkNteUserConfig, payload={"Notify": {"PushLogMode": mode}})
+    uid = config.users.add(
+        OkNteUserConfig,
+        payload={"Task": {"TaskIndex": "2"}, "Notify": {"PushLogMode": mode}},
+    )
     await config.users.commit()
     root, script, user = await create_runtime_tree(
         script_id=str(uuid.uuid4()), user_id=str(uid)
@@ -783,3 +1181,89 @@ async def test_final_report_keeps_real_failures_and_reconciles_stamina(
             "⚡ 剩余体力: 60",
         ]
         assert user._completion_details == tuple(details)
+
+
+async def test_final_report_records_multi_failure_attempts_without_node_push(
+    tmp_path, monkeypatch
+):
+    log_path = tmp_path / "ok-script.log"
+    log_path.touch()
+    program = tmp_path / "ok-nte.exe"
+    program.touch()
+    config = await activate_config(
+        OkNteConfig(
+            Info={"RootPath": tmp_path},
+            Game={"Enabled": False, "CloseOnFinish": False},
+            Run={"RunTimesLimit": 2},
+            Script={
+                "ScriptPath": program,
+                "LogPath": log_path,
+                "ConfigPath": tmp_path / "configs",
+                "SuccessLog": "END:42",
+            },
+        )
+    )
+    uid = config.users.add(
+        OkNteUserConfig,
+        payload={"Task": {"TaskIndex": "2"}, "Notify": {"PushLogMode": "关闭"}},
+    )
+    await config.users.commit()
+    root, script, user = await create_runtime_tree(
+        script_id=str(uuid.uuid4()), user_id=str(uid)
+    )
+    expander = OkNteExpander(script, config)
+    expander.history = TaskHistorySession(root)
+
+    lines = [
+        _daily_round(
+            _failed_task("影院约会", _NO_CINEMA_TARGET) + _failed_task("异象家具"),
+            failed=["Cinema Date", "异象家具", "委托"],
+        ),
+        "END:42\n",
+    ]
+    startup = AsyncMock()
+    monkeypatch.setattr(proxy_module.OkNteProcessManager, "open_oknte", startup)
+
+    def build_monitor(_time_range, _time_format, callback):
+        async def start_monitor(*_args):
+            await callback(lines, datetime.now().astimezone())
+
+        return Mock(start_monitor_file=start_monitor, stop=AsyncMock())
+
+    monkeypatch.setattr(proxy_module, "LogMonitor", build_monitor)
+    monkeypatch.setattr(AutoProxyTask, "set_oknte", AsyncMock())
+    monkeypatch.setattr(
+        AutoProxyTask,
+        "watch_game_maintenance",
+        AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    monkeypatch.setattr(proxy_module.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(Notify, "send_notice", AsyncMock())
+    monkeypatch.setattr(proxy_module.OkNteProcessManager, "kill", AsyncMock())
+    monkeypatch.setattr(process, "kill_process", AsyncMock(return_value=True))
+    monkeypatch.setattr(process, "is_process_stopped", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        expander.history, "begin_user_history_capture", lambda *a, **k: None
+    )
+    save_history = AsyncMock()
+    monkeypatch.setattr(expander.history, "save_user_history", save_history)
+    monkeypatch.setattr(Notify, "push_statistics_report", AsyncMock())
+    push_result = AsyncMock()
+    monkeypatch.setattr(Notify, "push_proxy_result", push_result)
+
+    await expander.run()
+
+    expected = _FAILURE_PREFIX + "异象家具、委托、影院约会"
+    assert expander.error is None
+    assert user.status == "异常"
+    assert startup.await_count == 2
+    save_history.assert_awaited_once()
+    records = save_history.await_args.args[0]
+    assert [record.message for record in records] == [expected, expected]
+    assert expected in user.result
+    assert expected in script.log
+    push_result.assert_awaited_once()
+    report = push_result.await_args.kwargs["report"]
+    assert isinstance(report, TaskResultReport)
+    assert expected in report.result
+    assert not user._completion_details
