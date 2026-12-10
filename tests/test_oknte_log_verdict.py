@@ -1,8 +1,8 @@
 import asyncio
 import re
 import uuid
-from datetime import datetime
-from unittest.mock import AsyncMock
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from app.core import Notify, Publisher
@@ -17,6 +17,269 @@ from auto_mas_oknte_adapter.auto_proxy import AutoProxyTask
 from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
 from auto_mas_oknte_adapter.expander import OkNteExpander
 from tests.support import activate_config, build_worker, create_runtime_tree
+
+
+@pytest.fixture
+def log_clock(monkeypatch):
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(proxy_module, "_monotonic", clock)
+    return clock
+
+
+@pytest.fixture
+async def stall_proxy(tmp_path, monkeypatch):
+    _root, script, user = await create_runtime_tree(user_id=str(uuid.uuid4()))
+    log_path = tmp_path / "ok-script.log"
+    log_path.touch()
+    config = await activate_config(
+        OkNteConfig(
+            Info={"RootPath": tmp_path},
+            Game={"Enabled": False},
+            Run={"RunTimeLimit": 1, "RunTimesLimit": 2},
+            Script={
+                "ScriptPath": log_path,
+                "LogPath": log_path,
+                "ConfigPath": tmp_path,
+                "SuccessLog": "END:42",
+            },
+        )
+    )
+    account = await activate_config(
+        OkNteUserConfig(Task={"TaskIndex": "1"}, Notify={"PushLogMode": "关闭"})
+    )
+    proxy = build_worker(AutoProxyTask, script, user, config, account)
+    assert await proxy.check() is None
+    await proxy.prepare()
+    monkeypatch.setattr(
+        proxy.oknte_process_manager, "is_running", AsyncMock(return_value=True)
+    )
+    return proxy
+
+
+@pytest.fixture
+def attempt_proxy(stall_proxy, monkeypatch):
+    proxy = stall_proxy
+    monkeypatch.setattr(proxy.oknte_process_manager, "open_oknte", AsyncMock())
+    monkeypatch.setattr(proxy, "_kill_oknte_process", AsyncMock())
+    monkeypatch.setattr(proxy, "kill_managed_process", AsyncMock())
+    monkeypatch.setattr(proxy, "set_oknte", AsyncMock())
+    monkeypatch.setattr(proxy, "run_user_scripts_before", AsyncMock())
+    monkeypatch.setattr(Notify, "send_notice", AsyncMock())
+    monkeypatch.setattr(proxy_module.asyncio, "sleep", AsyncMock())
+    return proxy
+
+
+async def test_log_stalls_only_after_timeout_boundary(stall_proxy, log_clock):
+    proxy = stall_proxy
+    user = proxy.cur_user_item
+    latest_time = datetime.now().astimezone()
+    proxy.cur_user_log = await user.add_log_record(latest_time, LogRecord())
+    lines = ["普通日志\n"]
+    limit = proxy.script_config.Run.RunTimeLimit * 60
+
+    for elapsed in (0, limit - 1, limit):
+        log_clock.return_value = 100.0 + elapsed
+        await proxy.check_log(lines, latest_time)
+        assert proxy.cur_user_log.status == "OK-NTE 正常运行中"
+        assert not proxy.wait_event.is_set()
+
+    log_clock.return_value += 1
+    await proxy.check_log(lines, latest_time)
+    assert proxy.cur_user_log.status == "OK-NTE 运行超时"
+    assert proxy._log_result_key == "log_timeout"
+    assert user.status == "异常"
+    assert proxy.wait_event.is_set()
+
+
+async def test_log_progress_restarts_stall_timer(stall_proxy, log_clock):
+    proxy = stall_proxy
+    latest_time = datetime.now().astimezone()
+    proxy.cur_user_log = await proxy.cur_user_item.add_log_record(
+        latest_time, LogRecord()
+    )
+    limit = proxy.script_config.Run.RunTimeLimit * 60
+
+    await proxy.check_log(["普通日志\n"], latest_time)
+    log_clock.return_value += limit - 1
+    latest_time += timedelta(seconds=1)
+    await proxy.check_log(["更新后的日志\n"], latest_time)
+    log_clock.return_value += limit - 1
+    await proxy.check_log(["更新后的日志\n"], latest_time)
+
+    assert proxy.cur_user_log.status == "OK-NTE 正常运行中"
+    assert not proxy.wait_event.is_set()
+
+
+async def test_process_exit_takes_priority_over_log_stall(stall_proxy, log_clock):
+    proxy = stall_proxy
+    user = proxy.cur_user_item
+    latest_time = datetime.now().astimezone()
+    proxy.cur_user_log = await user.add_log_record(latest_time, LogRecord())
+    lines = ["普通日志\n"]
+    await proxy.check_log(lines, latest_time)
+
+    log_clock.return_value += proxy.script_config.Run.RunTimeLimit * 60 + 1
+    proxy.oknte_process_manager.is_running.return_value = False
+    await proxy.check_log(lines, latest_time)
+
+    assert proxy.cur_user_log.status == "OK-NTE 在完成任务前退出"
+    assert proxy._log_result_key == "process_exit"
+    assert user.status == "异常"
+    assert proxy.wait_event.is_set()
+
+
+async def test_retry_resets_log_stall_and_keeps_terminal_signal(
+    attempt_proxy, log_clock, monkeypatch
+):
+    proxy = attempt_proxy
+    latest_time = datetime.now().astimezone()
+    lines = ["普通日志\n"]
+    limit = proxy.script_config.Run.RunTimeLimit * 60
+    second_started = asyncio.Event()
+
+    async def first_attempt(*args):
+        await proxy.check_log(lines, latest_time)
+        log_clock.return_value += limit + 1
+        await proxy.check_log(lines, latest_time)
+        assert proxy._log_result_key == "log_timeout"
+        assert proxy.wait_event.is_set()
+
+    async def second_attempt(*args):
+        first_monitor.stop.assert_awaited_once()
+        assert proxy.log_monitor is second_monitor
+        assert not proxy.wait_event.is_set()
+        second_started.set()
+
+    first_monitor = Mock(start_monitor_file=first_attempt, stop=AsyncMock())
+    second_monitor = Mock(start_monitor_file=second_attempt, stop=AsyncMock())
+    monitor_factory = Mock(side_effect=[first_monitor, second_monitor])
+    monkeypatch.setattr(proxy_module, "LogMonitor", monitor_factory)
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        tasks.create_task(proxy._run_attempts())
+        await second_started.wait()
+        await proxy.check_log(lines, latest_time)
+        assert proxy.cur_user_log.status == "OK-NTE 正常运行中"
+        assert not proxy.wait_event.is_set()
+        await proxy.check_log(["END:42\n"], latest_time)
+
+    assert monitor_factory.call_count == 2
+    second_monitor.stop.assert_awaited_once()
+    assert proxy.run_complete
+    assert proxy.cur_user_item.status == "完成"
+    assert proxy.cur_user_log.status == "Success!"
+
+
+@pytest.mark.parametrize(
+    ("first_offset", "receive_progress"),
+    [
+        pytest.param(0, False, id="first-empty-at-limit"),
+        pytest.param(1, False, id="first-empty-after-limit"),
+        pytest.param(-1, True, id="progress-after-empty"),
+    ],
+)
+async def test_first_empty_callback_uses_monitor_start_time(
+    attempt_proxy, log_clock, monkeypatch, first_offset, receive_progress
+):
+    proxy = attempt_proxy
+    proxy.script_config.Run.RunTimesLimit = 1
+    await proxy.script_config.commit()
+    limit = proxy.script_config.Run.RunTimeLimit * 60
+    started = asyncio.Event()
+
+    async def start_monitor(*args):
+        started.set()
+
+    monitor = Mock(start_monitor_file=start_monitor, stop=AsyncMock())
+    monkeypatch.setattr(proxy_module, "LogMonitor", Mock(return_value=monitor))
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        tasks.create_task(proxy._run_attempts())
+        await started.wait()
+        latest_time = proxy.log_start_time
+        log_clock.return_value = 100.0 + limit + first_offset
+        await proxy.check_log([], latest_time)
+        assert proxy.wait_event.is_set() == (first_offset > 0)
+
+        if receive_progress:
+            lines = ["普通日志\n"]
+            await proxy.check_log(lines, latest_time)
+            log_clock.return_value += limit
+            await proxy.check_log(lines, latest_time)
+            assert not proxy.wait_event.is_set()
+            log_clock.return_value += 1
+            await proxy.check_log(lines, latest_time)
+        elif first_offset == 0:
+            log_clock.return_value += 1
+            await proxy.check_log([], latest_time)
+
+        assert proxy._log_result_key == "log_timeout"
+        assert proxy.wait_event.is_set()
+
+    monitor.stop.assert_awaited_once()
+
+
+async def test_monitor_stops_when_start_raises(attempt_proxy, monkeypatch):
+    monitor = Mock(
+        start_monitor_file=AsyncMock(side_effect=RuntimeError("monitor start failed")),
+        stop=AsyncMock(),
+    )
+    monkeypatch.setattr(proxy_module, "LogMonitor", Mock(return_value=monitor))
+
+    with pytest.raises(RuntimeError, match="monitor start failed"):
+        await attempt_proxy._run_attempts()
+
+    monitor.stop.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("terminal_line", "expected_error"),
+    [
+        pytest.param("END:42\n", asyncio.CancelledError, id="manual-cancel"),
+        pytest.param("Resolution Error\n", TimeoutError, id="hard-timeout"),
+    ],
+)
+async def test_outer_cancellation_propagates_during_monitor_stop(
+    attempt_proxy, monkeypatch, terminal_line, expected_error
+):
+    proxy = attempt_proxy
+    deadline = asyncio.timeout(None)
+    stop_swallowed_cancel = asyncio.Event()
+
+    async def start_monitor(*args):
+        await proxy.check_log([terminal_line], proxy.log_start_time)
+
+    async def stop_monitor():
+        if expected_error is TimeoutError:
+            deadline.reschedule(asyncio.get_running_loop().time())
+        else:
+            asyncio.current_task().cancel()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stop_swallowed_cancel.set()
+
+    monitor = Mock(
+        start_monitor_file=start_monitor, stop=AsyncMock(side_effect=stop_monitor)
+    )
+    monitor_factory = Mock(side_effect=[monitor])
+    monkeypatch.setattr(proxy_module, "LogMonitor", monitor_factory)
+
+    async def run_attempts():
+        async with deadline:
+            await proxy._run_attempts()
+
+    async with asyncio.timeout(5):
+        with pytest.raises(expected_error):
+            await asyncio.create_task(run_attempts())
+
+    assert stop_swallowed_cancel.is_set()
+    monitor_factory.assert_called_once()
+    monitor.stop.assert_awaited_once()
+    proxy.oknte_process_manager.open_oknte.assert_awaited_once()
+    proxy._kill_oknte_process.assert_not_awaited()
+    proxy.kill_managed_process.assert_not_awaited()
+    assert not proxy.run_complete
 
 
 @pytest.mark.asyncio
@@ -294,8 +557,15 @@ async def test_daily_retry_uses_complete_cinema_failure_summary(
 
     startup = AsyncMock()
     monkeypatch.setattr(proxy.oknte_process_manager, "open_oknte", startup)
-    monkeypatch.setattr(proxy.log_monitor, "start_monitor_file", deliver_log)
-    monkeypatch.setattr(proxy.log_monitor, "stop", AsyncMock())
+    monkeypatch.setattr(
+        proxy_module,
+        "LogMonitor",
+        Mock(
+            side_effect=lambda *args: Mock(
+                start_monitor_file=deliver_log, stop=AsyncMock()
+            )
+        ),
+    )
     monkeypatch.setattr(
         proxy, "watch_game_maintenance", AsyncMock(side_effect=asyncio.CancelledError)
     )

@@ -111,6 +111,7 @@ from .tools.native_config import publish_staged_config
 from .tools.runtime import OkNteProcessManager, runtime_dir
 
 logger = get_logger("OK-NTE 自动代理")
+_monotonic = time.monotonic
 
 # 异环 PC 客户端进程名固定，MAS 接管启动前据此避免重复拉起
 _NTE_CLIENT_PROCESS = "HTGame.exe"
@@ -380,6 +381,11 @@ class AutoProxyTask(AutoProxyWorker):
         self.stopped_manually = False
         self._skipped_before_run = False
         self.oknte_process_manager: OkNteProcessManager | None = None
+        self.log_monitor: LogMonitor | None = None
+        self._last_log_progress: tuple[datetime | None, float] = (
+            None,
+            _monotonic(),
+        )
         self.script_exe_path: Path | None = None
         self.history = getattr(expander, "history", None)
 
@@ -527,11 +533,6 @@ class AutoProxyTask(AutoProxyWorker):
             self.script_config.Script.LogTimeEnd,
         )
         self.log_time_format = self.script_config.Script.LogTimeFormat
-        self.log_monitor = LogMonitor(
-            self.log_time_range,
-            self.log_time_format,
-            self.check_log,
-        )
         # 成功/失败标志：按显式模式编译，Split 为存量「|」分隔关键字子串包含，
         # Regex 为整条正则；非法正则视为已配置但永不命中，不中断任务执行
         script = self.script_config.Script
@@ -1421,26 +1422,34 @@ class AutoProxyTask(AutoProxyWorker):
             # 启动日志监控（文件日志）
             await asyncio.sleep(1)
             point(self, "run")
-            await self.log_monitor.start_monitor_file(
-                self._resolve_log_file_path, self.log_start_time
-            )
-
+            self._last_log_progress = (None, _monotonic())
             self.wait_event.clear()
-            maintenance_watch = asyncio.create_task(
-                self.watch_game_maintenance(
-                    detect_game_maintenance_text,
-                    self.wait_event,
-                    detect_in_desktop=detect_in_desktop,
-                )
+            monitor = LogMonitor(
+                self.log_time_range, self.log_time_format, self.check_log
             )
+            self.log_monitor = monitor
             try:
-                await self.wait_event.wait()
+                await monitor.start_monitor_file(
+                    self._resolve_log_file_path, self.log_start_time
+                )
+                maintenance_watch = asyncio.create_task(
+                    self.watch_game_maintenance(
+                        detect_game_maintenance_text,
+                        self.wait_event,
+                        detect_in_desktop=detect_in_desktop,
+                    )
+                )
+                try:
+                    await self.wait_event.wait()
+                finally:
+                    maintenance_watch.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await maintenance_watch
             finally:
-                # 出等待循环（含用户手动中止与异常路径）都要停掉监视
-                maintenance_watch.cancel()
-                with suppress(asyncio.CancelledError):
-                    await maintenance_watch
-            await self.log_monitor.stop()
+                await monitor.stop()
+                current_task = asyncio.current_task()
+                if current_task is not None and current_task.cancelling():
+                    raise asyncio.CancelledError
 
             # 运行期间命中维护弹窗：按维护跳过收尾，不再重试；结论与内容
             # 在日志监控停止后落笔，避免被 check_log 的末次轮询覆盖
@@ -1535,6 +1544,18 @@ class AutoProxyTask(AutoProxyWorker):
                 return self.script_log_path
         return self.script_log_path
 
+    def is_log_stalled(
+        self, latest_time: datetime, *, minutes: int, has_content: bool = True
+    ) -> bool:
+        previous, last_progress = self._last_log_progress
+        now = _monotonic()
+        if previous is None and not has_content:
+            return now - last_progress > minutes * 60
+        if previous != latest_time:
+            last_progress = now
+        self._last_log_progress = (latest_time, last_progress)
+        return now - last_progress > minutes * 60
+
     async def check_log(self, log_content: list[str], latest_time: datetime) -> None:
         """与 MaaEnd 类似：内置致命片段优先，再读配置补充；成功；进程结束；超时；否则为运行中。
 
@@ -1605,7 +1626,9 @@ class AutoProxyTask(AutoProxyWorker):
             log_status, key = "OK-NTE 在完成任务前退出", "process_exit"
             user_item_status = "异常"
         elif self.is_log_stalled(
-            latest_time, minutes=self.script_config.Run.RunTimeLimit
+            latest_time,
+            minutes=self.script_config.Run.RunTimeLimit,
+            has_content=bool(log_content),
         ):
             log_status, key = "OK-NTE 运行超时", "log_timeout"
             user_item_status = "异常"
@@ -1638,7 +1661,7 @@ class AutoProxyTask(AutoProxyWorker):
             )
 
         # 结束时先清理进程与监控
-        if hasattr(self, "log_monitor"):
+        if self.log_monitor is not None:
             with suppress(Exception):
                 await self.log_monitor.stop()
         if self.run_complete and not self._mas_should_close_game_after_success():
