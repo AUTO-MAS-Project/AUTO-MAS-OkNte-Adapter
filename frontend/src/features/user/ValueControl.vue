@@ -105,7 +105,7 @@ function commitText() {
 }
 
 function onFileInputChange(event: Event) {
-  if (event.type === 'click') {
+  if (props.commitOnBlur && event.type === 'click') {
     textDraft.value = ''
     if (String(props.value ?? '') !== '') emit('change', '')
   }
