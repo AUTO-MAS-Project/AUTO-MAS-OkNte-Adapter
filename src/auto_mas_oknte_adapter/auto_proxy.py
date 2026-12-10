@@ -430,6 +430,7 @@ def _analyze_oknte_daily_log(
 
     summaries: list[tuple[str, list[str] | None]] = []
     recorded_failures: set[str] = set()
+    stamina_exempt: set[str] = set()
     failures: dict[str, None] = {}
     cinema_segments: list[str | None] = []
     task_start = None
@@ -474,6 +475,8 @@ def _analyze_oknte_daily_log(
                     and task_start in _push_log.DAILY_CLAIM_NODES
                     and _is_oknte_claim_no_reward_only(task_lines)
                 )
+                if insufficient:
+                    stamina_exempt.add(name)
                 if claimed:
                     claim_no_reward = True
                 if not insufficient and not claimed:
@@ -508,9 +511,11 @@ def _analyze_oknte_daily_log(
                     failures.setdefault(name, None)
     summary_failed = failed_summaries[0] if len(failed_summaries) == 1 else None
 
-    # 影院停重试仅在完整轮次内恰好有一条带匹配开始段的影院失败时生效。
+    # 影院停重试仅在完整轮次内恰好有一条带匹配开始段的影院失败，且其余失败项均为
+    # 明确体力不足豁免时生效；「无法找到活跃度奖励领取框」等旧版兼容豁免不参与停重试。
     if (
         list(failures) == ["影院约会"]
+        and recorded_failures <= {"影院约会", *stamina_exempt}
         and complete
         and [kind for kind, _ in summaries] == ["success", "failed", "skipped"]
         and all(items is not None for _, items in summaries)

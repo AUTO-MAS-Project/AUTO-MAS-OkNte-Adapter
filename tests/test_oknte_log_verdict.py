@@ -720,7 +720,7 @@ def test_daily_claim_exemption_is_scoped(details, failed, expected):
     ("name", "details"),
     [
         ("异象追猎", ("info_set 当前体力 59", "体力不足，退出")),
-        ("日常领取", (_NO_CLAIM_REWARD,)),
+        ("异象界域", ("info_set 当前体力 39", "体力不足，退出")),
     ],
 )
 @pytest.mark.parametrize(
@@ -761,6 +761,33 @@ def test_cinema_retry_when_other_task_is_exempt(
     )
     assert result.error == _FAILURE_PREFIX + f"{name}、影院约会"
     assert not result.stop_retry
+
+
+def test_cinema_stop_retry_splits_confirmed_claim_from_missing_reward_box():
+    cinema = _failed_task("影院约会", _NO_CINEMA_TARGET)
+    confirmed_claim = (
+        "DailyRoutineTask:开始任务: 日常领取\n"
+        "DailyClaimTask:活跃度奖励已领取\n"
+        "DailyRoutineTask:任务完成: 日常领取\n"
+    )
+    confirmed = proxy_module._analyze_oknte_daily_log(
+        _daily_round(
+            cinema + confirmed_claim, failed=["影院约会"], success=["日常领取"]
+        ),
+        daily_activity_required=True,
+    )
+    assert confirmed.error == "仅影院约会失败，已停止整轮重试（未识别到可选约会角色）"
+    assert confirmed.cinema_only
+    assert confirmed.stop_retry
+
+    missing_box = _failed_task("日常领取", _NO_CLAIM_REWARD)
+    unconfirmed = proxy_module._analyze_oknte_daily_log(
+        _daily_round(cinema + missing_box, failed=["影院约会", "日常领取"], success=[]),
+        daily_activity_required=True,
+    )
+    assert unconfirmed.error == _FAILURE_PREFIX + "影院约会"
+    assert not unconfirmed.cinema_only
+    assert not unconfirmed.stop_retry
 
 
 @pytest.mark.parametrize(
