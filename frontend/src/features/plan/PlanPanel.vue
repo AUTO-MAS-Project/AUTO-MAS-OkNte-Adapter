@@ -10,6 +10,7 @@ import type { ConfigField, JsonValue } from '../../shared/configTypes'
 import PlanDetail from './PlanDetail.vue'
 import type { EditorDetail } from '../user/editorTypes'
 import { useEditorDraft } from '../../shared/editorDraft'
+import { commitFocusedField, confirmDiscard, waitForSave } from '../../shared/panelLeave'
 import { clearPendingPlanDraft, planDraftKey, readPendingPlanDraft, writePendingPlanDraft } from './pendingPlanDrafts'
 import WeeklyCell from './WeeklyCell.vue'
 import {
@@ -43,7 +44,10 @@ const draftKey = planDraftKey(panel.target)
 const initial = ref('{}')
 const dirty = computed(() => initial.value !== JSON.stringify(changes.value) || hasInvalid.value)
 const savingDetail = ref(false)
+let draftHydrated = false
 let unmounted = false
+let activePersist: Promise<boolean> | null = null
+let persistFailed = false
 const planMode = computed(() =>
   JSON.stringify([config.value.Info?.Mode, config.value.Info?.RotateDays])
 )
@@ -133,6 +137,7 @@ function optionsOf(day: string, column: string) {
 
 async function loadSlot(day: string) {
   const next = await requestEditor<Slot>(panel, 'GET', pathFor(day))
+  if (unmounted) return
   slot.value = next
   draft.reset(next)
   initial.value = JSON.stringify(changes.value)
@@ -171,13 +176,11 @@ async function loadOverview(refresh = false) {
     const requested = requestedDay(next)
     const pending = readPendingPlanDraft(draftKey)
     const initialDay = requested || (pending && next.slots.includes(pending.day) ? pending.day : '')
-    if (initialDay) {
-      detailDay.value = initialDay
-      await loadSlot(initialDay)
-      restorePendingForDay(initialDay)
-      return
-    }
-    await loadSlot(next.currentSlot)
+    await loadSlot(initialDay || next.currentSlot)
+    if (unmounted) return
+    detailDay.value = initialDay
+    if (initialDay) restorePendingForDay(initialDay)
+    draftHydrated = true
     return
   }
   const selected = next.slots.includes(slot.value.day) ? slot.value.day : next.currentSlot
@@ -189,8 +192,8 @@ async function loadOverview(refresh = false) {
   }
 }
 
-function attempt(action: () => Promise<void>) {
-  retry.value = () => attempt(action)
+function attempt(action: () => Promise<void>, retryAction: () => unknown = () => attempt(action)) {
+  retry.value = retryAction
   return run(async () => {
     try {
       await action()
@@ -222,31 +225,32 @@ async function closeDetail() {
 }
 
 /** 同一时刻只提交一份单日覆写，失败时可重试同一份数据。 */
-async function persist(day: string, next: PlanConfigs, notifySuccess = false) {
-  const revision = panel.configRevision.value
+function persist(day: string, next: PlanConfigs, notifySuccess = false, revision = panel.configRevision.value): Promise<boolean> {
+  if (activePersist) return activePersist
   const isDetail = detailDay.value === day
   if (isDetail) savingDetail.value = true
   let succeeded = false
-  try {
-    await attempt(async () => {
-      if (revision !== panel.configRevision.value) throw new Error(t('plan.reloadBeforeRetry'))
-      const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(day), { configs: next })
-      if (unmounted) return
-      if (revision === panel.configRevision.value) savedSlots.value[day] = saved.configs
-      if (detailDay.value === day) {
-        changes.value = saved.configs
-        initial.value = JSON.stringify(saved.configs)
-        if (!Object.keys(saved.configs).length) invalid.value = {}
-        clearPendingPlanDraft(draftKey)
-      }
-      succeeded = true
-      if (notifySuccess) panel.notify('success', t('common.saved'))
-    })
-  } finally {
+  activePersist = attempt(async () => {
+    if (revision !== panel.configRevision.value) throw new Error(t('plan.reloadBeforeRetry'))
+    const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(day), { configs: next })
+    if (unmounted) return
+    if (revision === panel.configRevision.value) savedSlots.value[day] = saved.configs
+    if (isDetail) {
+      changes.value = saved.configs
+      initial.value = JSON.stringify(saved.configs)
+      if (!Object.keys(saved.configs).length) invalid.value = {}
+      clearPendingPlanDraft(draftKey)
+    }
+    succeeded = true
+    if (notifySuccess) panel.notify('success', t('common.saved'))
+  }, () => persist(day, next, notifySuccess, revision)).then(() => {
+    activePersist = null
+    persistFailed = !succeeded
     if (isDetail) savingDetail.value = false
-    if (isDetail && !succeeded) syncPendingPlanDraft()
-  }
-  return succeeded
+    if (isDetail && !succeeded && !unmounted) syncPendingPlanDraft()
+    return succeeded
+  })
+  return activePersist
 }
 
 function editActivity(day: string, choice: unknown) {
@@ -298,17 +302,20 @@ function saveDetail() {
     ? withWeeklyDefaults(next, day) : next)
 }
 function updateOverride(file: string, path: string[], value: JsonValue) {
+  draftHydrated = true
   draft.markInvalid(file, path)
   draft.change(file, path, value)
   syncPendingPlanDraft()
   saveDetail()
 }
 function inheritOverride(file: string, path: string[]) {
+  draftHydrated = true
   draft.inherit(file, path)
   syncPendingPlanDraft()
   saveDetail()
 }
 function markInvalid(file: string, path: string[], text?: string) {
+  draftHydrated = true
   draft.markInvalid(file, path, text)
   syncPendingPlanDraft()
   if (text === undefined) saveDetail()
@@ -329,11 +336,31 @@ watch([planMode, working], ([mode, busy]) => {
   if (!busy && !error.value && loadedMode.value && mode !== loadedMode.value) void attempt(loadOverview)
 })
 
+const stopBeforeLeave = panel.registerBeforeLeave?.(async context => {
+  await commitFocusedField()
+  await waitForSave(activePersist, context.signal)
+  if (!context.signal.aborted && detailDay.value && dirty.value && !hasInvalid.value && !error.value && !disabled.value) {
+    saveDetail()
+    await waitForSave(activePersist, context.signal)
+  }
+  if (context.signal.aborted) {
+    if (draftHydrated && (dirty.value || savingDetail.value)) syncPendingPlanDraft()
+    return false
+  }
+  if (!dirty.value && !savingDetail.value && !(persistFailed && error.value)) return true
+  if (!await confirmDiscard(context, t('plan.discardDraft'))) return false
+  clearPendingPlanDraft(draftKey)
+  draft.reset()
+  initial.value = '{}'
+  return true
+})
+
 onBeforeUnmount(() => {
   unmounted = true
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  syncPendingPlanDraft()
-  if (detailDay.value && (dirty.value || savingDetail.value)) {
+  stopBeforeLeave?.()
+  if (draftHydrated && detailDay.value && (dirty.value || savingDetail.value)) {
+    syncPendingPlanDraft()
     panel.notify('warning', t('plan.leftUnsaved'))
   }
 })
@@ -461,30 +488,3 @@ onMounted(() => {
     />
   </a-form>
 </template>
-
-<style scoped>
-.oknte-plan-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.oknte-plan-cell {
-  min-width: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-}
-.oknte-plan-cell:focus-within {
-  border-color: var(--ant-color-primary);
-}
-.oknte-plan-field {
-  width: 100%;
-  min-width: 0;
-}
-.not-applicable {
-  color: var(--ant-color-text-tertiary);
-}
-:deep(.oknte-current-row) .oknte-day {
-  color: var(--ant-color-primary);
-}
-</style>

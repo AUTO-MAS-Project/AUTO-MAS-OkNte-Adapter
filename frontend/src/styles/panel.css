@@ -213,6 +213,31 @@
     scrollbar-gutter: stable;
   }
 
+  .oknte-plan-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .oknte-plan-cell {
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+  }
+  .oknte-plan-cell:focus-within {
+    border-color: var(--ant-color-primary);
+  }
+  .oknte-plan-field {
+    width: 100%;
+    min-width: 0;
+  }
+  .oknte-plan-table .not-applicable {
+    color: var(--ant-color-text-tertiary);
+  }
+  .oknte-current-row .oknte-day {
+    color: var(--ant-color-primary);
+  }
+
   .oknte-current-row > td {
     background-color: var(--ant-color-primary-bg);
   }

@@ -144,6 +144,7 @@ function getRoutineBase(field: ConfigField) {
       />
       <ValueControl
         v-else
+        commit-on-blur
         :field="field"
         :value="getValue(fieldPath(field.name), field.value)"
         :panel="panel"
