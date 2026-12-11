@@ -350,6 +350,15 @@ class _StaticReader:
                 return self.config_call(
                     node, scope, name=name, instance_alias=instance_alias
                 )
+            if (
+                name in {"tr", "_", "gettext"}
+                and len(node.args) == 1
+                and not node.keywords
+            ):
+                translated = self.value(
+                    node.args[0], scope, instance_alias=instance_alias
+                )
+                return translated if isinstance(translated, str) else _UNKNOWN
         return _UNKNOWN
 
     def config_call(
@@ -966,6 +975,7 @@ def _source_entries(
             resolved_name = (
                 _nonempty_string(scope.get("self.name"))
                 or _nonempty_string(scope.get("self.TASK_NAME"))
+                or _nonempty_string(scope.get("self.NAME"))
                 or (
                     plugin.display_name
                     if single_task_plugin and plugin.display_name != plugin.root.name

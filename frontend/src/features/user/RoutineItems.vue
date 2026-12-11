@@ -77,7 +77,10 @@ function move(index: number, offset: number) {
         :disabled="disabled"
         @change="(e: { target: { checked: boolean } }) => toggle(index, e.target.checked)"
       >
-        {{ definitions.get(item.id)?.label || labels[item.id] || item.id }}
+        <span class="oknte-routine-label">
+          {{ definitions.get(item.id)?.label || labels[item.id] || item.id }}
+          <code>{{ item.id }}</code>
+        </span>
       </a-checkbox>
       <a-space :size="4">
         <a-button
