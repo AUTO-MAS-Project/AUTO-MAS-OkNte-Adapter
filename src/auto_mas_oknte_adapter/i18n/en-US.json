@@ -50,6 +50,8 @@
   "plugins.oknte_adapter.panel.plan.reset": "Restore inheritance for this day",
   "plugins.oknte_adapter.panel.plan.confirmReset": "Clear all overrides for this day and restore inheritance?",
   "plugins.oknte_adapter.panel.plan.discardDraft": "Discard unsaved changes for this day?",
+  "plugins.oknte_adapter.panel.plan.leftUnsaved": "This plan still has unsaved detail changes. The draft is kept—return to this plan to retry saving.",
+  "plugins.oknte_adapter.panel.plan.restoredUnsaved": "Restored your previously unsaved detail draft. Click Retry to save or go back to discard.",
   "plugins.oknte_adapter.panel.plan.day.ALL": "Every day",
   "plugins.oknte_adapter.panel.plan.day.Monday": "Monday",
   "plugins.oknte_adapter.panel.plan.day.Tuesday": "Tuesday",

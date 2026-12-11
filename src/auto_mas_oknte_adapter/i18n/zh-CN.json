@@ -50,6 +50,8 @@
   "plugins.oknte_adapter.panel.plan.reset": "整日恢复继承",
   "plugins.oknte_adapter.panel.plan.confirmReset": "清除此日期的所有覆写并恢复继承？",
   "plugins.oknte_adapter.panel.plan.discardDraft": "放弃此日期尚未保存的修改？",
+  "plugins.oknte_adapter.panel.plan.leftUnsaved": "当前计划详编尚有未保存成功的修改，已保留草稿，请切回该计划重试保存。",
+  "plugins.oknte_adapter.panel.plan.restoredUnsaved": "已恢复上次未保存成功的详编草稿，请点击重试保存或返回放弃。",
   "plugins.oknte_adapter.panel.plan.day.ALL": "每天",
   "plugins.oknte_adapter.panel.plan.day.Monday": "星期一",
   "plugins.oknte_adapter.panel.plan.day.Tuesday": "星期二",

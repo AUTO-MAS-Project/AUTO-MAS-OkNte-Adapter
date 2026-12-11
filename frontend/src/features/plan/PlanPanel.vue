@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { selectPopupProps } from '../../shared/selectProps'
-import { computed, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { ReloadOutlined } from '@ant-design/icons-vue'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { requestEditor } from '../../shared/editorRequests'
@@ -10,23 +10,13 @@ import type { ConfigField, JsonValue } from '../../shared/configTypes'
 import PlanDetail from './PlanDetail.vue'
 import type { EditorDetail } from '../user/editorTypes'
 import { useEditorDraft } from '../../shared/editorDraft'
+import { clearPendingPlanDraft, planDraftKey, readPendingPlanDraft, writePendingPlanDraft } from './pendingPlanDrafts'
 import WeeklyCell from './WeeklyCell.vue'
 import {
-  CONFIGS_FILE,
-  ROUTINE_FILE,
-  activityOf,
-  anomalyTask,
-  fileGroup,
-  isObject,
-  materialFieldName,
-  planConfigs,
-  setActivity,
-  hasWeeklyOverride,
-  withWeeklyDefaults,
-  setTaskField,
-  setWeekly,
-  staminaValue,
-  type PlanConfigs,
+  ANOMALY_TASKS, CONFIGS_FILE, NUMBER_COLUMNS, PLAN_COLUMNS, ROUTINE_FILE,
+  activityOf, hasWeeklyOverride, isPlanColumnDisabled, planColumnFieldName,
+  planColumnValue, planConfigs, setActivity, setTaskField, setWeekly,
+  staminaValue, withWeeklyDefaults, type PlanConfigs,
 } from './planDays'
 
 type Overview = { mode: string; rotateDays: number; slots: string[]; currentSlot: string }
@@ -49,8 +39,11 @@ watch(panel.configRevision, () => {
 })
 const draft = useEditorDraft()
 const { changes, invalid, hasInvalid } = draft
+const draftKey = planDraftKey(panel.target)
 const initial = ref('{}')
 const dirty = computed(() => initial.value !== JSON.stringify(changes.value) || hasInvalid.value)
+const savingDetail = ref(false)
+let unmounted = false
 const planMode = computed(() =>
   JSON.stringify([config.value.Info?.Mode, config.value.Info?.RotateDays])
 )
@@ -61,23 +54,12 @@ const retry = shallowRef<() => unknown>()
 const optionLabels = computed(() => slot.value?.optionLabels ?? {})
 const columns = computed(() => [
   { key: 'day', title: t('plan.date'), width: 72 },
-  ...COLUMNS.map(({ key, label, width }) => ({ key, title: t('plan.columns.' + label), width })),
+  ...PLAN_COLUMNS.map(({ key, label, width }) => ({ key, title: t('plan.columns.' + label), width })),
   { key: 'weekly', title: t('plan.weeklyTarget'), width: 220 },
   { key: 'detail', title: t('plan.detail'), width: 76 },
 ].map(column => ({ ...column, align: 'center' as const })))
 const rows = computed(() => overview.value?.slots.map(day => ({ day })) ?? [])
 const rowClassName = ({ day }: { day: string }) => day === overview.value?.currentSlot ? 'oknte-current-row' : ''
-
-const COLUMNS = [
-  { key: '体力任务', label: 'activity', width: 120 },
-  { key: '目标消耗体力', label: 'stamina', width: 104 },
-  { key: '任务类型', label: 'taskType', width: 140 },
-  { key: '具体奖励目标', label: 'reward', width: 116 },
-  { key: '材料序号', label: 'material', width: 88 },
-  { key: '追猎目标', label: 'hunt', width: 112 },
-] as const
-const NUMBER_COLUMNS = new Set<string>(['目标消耗体力', '材料序号'])
-const ANOMALY_TASKS = ['daily_anomaly', 'daily_anomaly_hunter']
 
 const files = computed(() => slot.value?.files ?? [])
 const catalogReady = computed(() => files.value.length > 0)
@@ -124,46 +106,20 @@ function isAnomalyColumn(column: string) {
   return column === '体力任务'
 }
 
-function valueOf(day: string, column: string): string | number | undefined {
+const valueOf = (day: string, column: string) => planColumnValue(configsOf(day), column)
+const fieldDisabled = (day: string, column: string) => isPlanColumnDisabled(configsOf(day), column)
+const definitionOf = (day: string, column: string) => {
   const current = configsOf(day)
-  if (column === '体力任务') return staminaValue(current)
-  const task = anomalyTask(current)
-  const raw = column === '材料序号' ? task[materialFieldName(task['任务类型'])] : task[column]
-  return typeof raw === 'number' || typeof raw === 'string' ? raw : undefined
+  return taskFieldDefinition(activityOf(current), planColumnFieldName(current, column))
 }
-
-function fieldDisabled(day: string, column: string) {
-  if (column === '体力任务') return false
-  const current = configsOf(day)
-  if (staminaValue(current) === '__custom') return true
-  if (!activityOf(current)) return true
-  if (column === '目标消耗体力') return false
-  const active = activityOf(current)
-  if (column === '追猎目标') return active !== 'daily_anomaly_hunter'
-  if (active === 'daily_anomaly_hunter') return true
-  const anomaly = fileGroup(current, CONFIGS_FILE).daily_anomaly
-  const kind = isObject(anomaly) ? anomaly['任务类型'] : undefined
-  return column === '具体奖励目标'
-    ? kind !== '经验与甲硬币'
-    : column === '材料序号' && !['异能升级材料', '弧盘突破材料', '空幕'].includes(String(kind))
-}
-
-function definitionOf(day: string, column: string) {
-  const task = anomalyTask(configsOf(day))
-  const name = column === '材料序号' ? materialFieldName(task['任务类型']) : column
-  return taskFieldDefinition(activityOf(configsOf(day)), name)
-}
-
-function numberOf(day: string, column: string): number | undefined {
+const numberOf = (day: string, column: string): number | undefined => {
   const value = valueOf(day, column)
   return typeof value === 'number' ? value : undefined
 }
-
-function textOf(day: string, column: string): string | undefined {
+const textOf = (day: string, column: string): string | undefined => {
   const value = valueOf(day, column)
   return typeof value === 'string' ? value : undefined
 }
-
 function optionsOf(day: string, column: string) {
   if (column === '体力任务') {
     const custom = staminaValue(configsOf(day)) === '__custom'
@@ -171,9 +127,7 @@ function optionsOf(day: string, column: string) {
       ? [...activityOptions.value, { value: '__custom', label: t('plan.custom'), disabled: true }]
       : activityOptions.value
   }
-  const task = anomalyTask(configsOf(day))
-  const name = column === '材料序号' ? materialFieldName(task['任务类型']) : column
-  const definition = taskFieldDefinition(activityOf(configsOf(day)), name)
+  const definition = definitionOf(day, column)
   return (definition?.options ?? []).map(option => ({ value: String(option), label: optionLabels.value[String(option)] ?? String(option) }))
 }
 
@@ -191,33 +145,60 @@ function requestedDay(next: Overview): string {
   return next.slots.includes(day) ? day : ''
 }
 
+function syncPendingPlanDraft() {
+  if (detailDay.value && (dirty.value || savingDetail.value)) {
+    writePendingPlanDraft(draftKey, { day: detailDay.value, changes: changes.value, invalid: invalid.value })
+  } else {
+    clearPendingPlanDraft(draftKey)
+  }
+}
+
+function restorePendingForDay(day: string) {
+  const pending = readPendingPlanDraft(draftKey)
+  if (!pending || pending.day !== day) return
+  changes.value = pending.changes
+  invalid.value = pending.invalid
+}
+
 async function loadOverview(refresh = false) {
   const mode = planMode.value
   const next = await requestEditor<Overview>(panel, 'GET')
+  if (unmounted) return
   loadedMode.value = mode
   overview.value = next
   for (const key of Object.keys(pendingNumbers)) delete pendingNumbers[key]
-  const requested = !slot.value ? requestedDay(next) : ''
-  if (requested) {
-    detailDay.value = requested
-    await loadSlot(requested)
-    return
-  }
   if (!slot.value) {
+    const requested = requestedDay(next)
+    const pending = readPendingPlanDraft(draftKey)
+    const initialDay = requested || (pending && next.slots.includes(pending.day) ? pending.day : '')
+    if (initialDay) {
+      detailDay.value = initialDay
+      await loadSlot(initialDay)
+      restorePendingForDay(initialDay)
+      return
+    }
     await loadSlot(next.currentSlot)
     return
   }
   const selected = next.slots.includes(slot.value.day) ? slot.value.day : next.currentSlot
   if (refresh || selected !== slot.value.day) {
-    if (!dirty.value || (await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) await loadSlot(selected)
+    if (!dirty.value || (await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) {
+      clearPendingPlanDraft(draftKey)
+      await loadSlot(selected)
+    }
   }
 }
 
 function attempt(action: () => Promise<void>) {
   retry.value = () => attempt(action)
   return run(async () => {
-    await action()
-    retry.value = undefined
+    try {
+      await action()
+      retry.value = undefined
+    } catch (cause) {
+      if (unmounted) return
+      throw cause
+    }
   })
 }
 
@@ -226,6 +207,7 @@ function openDetail(day: string) {
     if (dirty.value && !(await panel.confirm({ message: t('plan.discardDraft'), danger: true })).confirmed) return
     await loadSlot(day)
     detailDay.value = day
+    restorePendingForDay(day)
   })
 }
 
@@ -236,24 +218,34 @@ async function closeDetail() {
   detailDay.value = ''
   draft.reset()
   initial.value = '{}'
+  clearPendingPlanDraft(draftKey)
 }
 
 /** 同一时刻只提交一份单日覆写，失败时可重试同一份数据。 */
 async function persist(day: string, next: PlanConfigs, notifySuccess = false) {
   const revision = panel.configRevision.value
+  const isDetail = detailDay.value === day
+  if (isDetail) savingDetail.value = true
   let succeeded = false
-  await attempt(async () => {
-    if (revision !== panel.configRevision.value) throw new Error(t('plan.reloadBeforeRetry'))
-    const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(day), { configs: next })
-    if (revision === panel.configRevision.value) savedSlots.value[day] = saved.configs
-    if (detailDay.value === day) {
-      changes.value = saved.configs
-      initial.value = JSON.stringify(saved.configs)
-      if (!Object.keys(saved.configs).length) invalid.value = {}
-    }
-    succeeded = true
-    if (notifySuccess) panel.notify('success', t('common.saved'))
-  })
+  try {
+    await attempt(async () => {
+      if (revision !== panel.configRevision.value) throw new Error(t('plan.reloadBeforeRetry'))
+      const saved = await requestEditor<{ configs: PlanConfigs }>(panel, 'PUT', pathFor(day), { configs: next })
+      if (unmounted) return
+      if (revision === panel.configRevision.value) savedSlots.value[day] = saved.configs
+      if (detailDay.value === day) {
+        changes.value = saved.configs
+        initial.value = JSON.stringify(saved.configs)
+        if (!Object.keys(saved.configs).length) invalid.value = {}
+        clearPendingPlanDraft(draftKey)
+      }
+      succeeded = true
+      if (notifySuccess) panel.notify('success', t('common.saved'))
+    })
+  } finally {
+    if (isDetail) savingDetail.value = false
+    if (isDetail && !succeeded) syncPendingPlanDraft()
+  }
   return succeeded
 }
 
@@ -288,14 +280,8 @@ function editField(day: string, column: string, value: unknown) {
   if (NUMBER_COLUMNS.has(column) && !Number.isFinite(Number(value))) return
   if (valueOf(day, column) === (NUMBER_COLUMNS.has(column) ? Number(value) : String(value))) return
   const current = configsOf(day)
-  const task = anomalyTask(current)
-  if (column === '材料序号') {
-    return persist(day, setTaskField(current, materialFieldName(task['任务类型']), Number(value)))
-  }
-  if (column === '目标消耗体力') {
-    return persist(day, setTaskField(current, column, Number(value)))
-  }
-  return persist(day, setTaskField(current, column, String(value)))
+  const fieldName = planColumnFieldName(current, column)
+  return persist(day, setTaskField(current, fieldName, NUMBER_COLUMNS.has(column) ? Number(value) : String(value)))
 }
 
 function editWeekly(day: string, targets: string[] | null) {
@@ -314,14 +300,17 @@ function saveDetail() {
 function updateOverride(file: string, path: string[], value: JsonValue) {
   draft.markInvalid(file, path)
   draft.change(file, path, value)
+  syncPendingPlanDraft()
   saveDetail()
 }
 function inheritOverride(file: string, path: string[]) {
   draft.inherit(file, path)
+  syncPendingPlanDraft()
   saveDetail()
 }
 function markInvalid(file: string, path: string[], text?: string) {
   draft.markInvalid(file, path, text)
+  syncPendingPlanDraft()
   if (text === undefined) saveDetail()
 }
 async function resetDay() {
@@ -329,11 +318,30 @@ async function resetDay() {
   if (detailDay.value && !disabled.value) await persist(detailDay.value, {}, true)
 }
 
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (detailDay.value && (dirty.value || savingDetail.value)) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
 watch([planMode, working], ([mode, busy]) => {
   if (!busy && !error.value && loadedMode.value && mode !== loadedMode.value) void attempt(loadOverview)
 })
 
-onMounted(() => void attempt(loadOverview))
+onBeforeUnmount(() => {
+  unmounted = true
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  syncPendingPlanDraft()
+  if (detailDay.value && (dirty.value || savingDetail.value)) {
+    panel.notify('warning', t('plan.leftUnsaved'))
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
+  void attempt(loadOverview)
+})
 </script>
 
 <template>
@@ -341,6 +349,18 @@ onMounted(() => void attempt(loadOverview))
     <a-alert v-if="error" type="error" show-icon :message="error">
       <template #action>
         <a-button v-if="retry" size="small" :loading="working" @click="retry()">{{ t('common.retry') }}</a-button>
+      </template>
+    </a-alert>
+    <a-alert
+      v-if="detailDay && dirty && !working && !error"
+      type="warning"
+      show-icon
+      :message="t('plan.restoredUnsaved')"
+    >
+      <template #action>
+        <a-button type="primary" size="small" :disabled="disabled || hasInvalid" @click="saveDetail">
+          {{ t('common.retry') }}
+        </a-button>
       </template>
     </a-alert>
 

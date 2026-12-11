@@ -130,15 +130,19 @@ async function refreshConfigs(restorePending = false) {
     try {
       const latest = await list()
       if (unmounted) return
-      const pending = restorePending ? readPendingAccountDraft(draftKey) : undefined
-      if (pending) {
-        changes.value = pending.changes
-        invalid.value = pending.invalid
-        saveFailed.value = pending.failed
+      if (hasChanges.value || hasInvalid.value) {
+        syncPendingDraft()
       } else {
-        draft.reset()
-        saveFailed.value = false
-        clearPendingAccountDraft(draftKey)
+        const pending = restorePending ? readPendingAccountDraft(draftKey) : undefined
+        if (pending) {
+          changes.value = pending.changes
+          invalid.value = pending.invalid
+          saveFailed.value = pending.failed
+        } else {
+          draft.reset()
+          saveFailed.value = false
+          clearPendingAccountDraft(draftKey)
+        }
       }
       detail.value = latest
     } catch (cause) {

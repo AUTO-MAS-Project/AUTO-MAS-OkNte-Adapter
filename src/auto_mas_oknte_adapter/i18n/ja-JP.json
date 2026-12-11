@@ -50,6 +50,8 @@
   "plugins.oknte_adapter.panel.plan.reset": "この日の上書きをすべて解除",
   "plugins.oknte_adapter.panel.plan.confirmReset": "この日の上書きをすべて削除し、継承に戻しますか？",
   "plugins.oknte_adapter.panel.plan.discardDraft": "この日の未保存の変更を破棄しますか？",
+  "plugins.oknte_adapter.panel.plan.leftUnsaved": "このプランの詳細編集に未保存の変更があります。下書きは保持されているため、プランに戻って再保存してください。",
+  "plugins.oknte_adapter.panel.plan.restoredUnsaved": "前回保存できなかった詳細編集の下書きを復元しました。再試行して保存するか、戻って破棄してください。",
   "plugins.oknte_adapter.panel.plan.day.ALL": "毎日",
   "plugins.oknte_adapter.panel.plan.day.Monday": "月曜日",
   "plugins.oknte_adapter.panel.plan.day.Tuesday": "火曜日",

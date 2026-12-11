@@ -203,3 +203,42 @@ export function setTaskField(
   next[CONFIGS_FILE] = configFiles
   return next
 }
+
+export const PLAN_COLUMNS = [
+  { key: '体力任务', label: 'activity', width: 120 },
+  { key: '目标消耗体力', label: 'stamina', width: 104 },
+  { key: '任务类型', label: 'taskType', width: 140 },
+  { key: '具体奖励目标', label: 'reward', width: 116 },
+  { key: '材料序号', label: 'material', width: 88 },
+  { key: '追猎目标', label: 'hunt', width: 112 },
+] as const
+
+export const NUMBER_COLUMNS = new Set<string>(['目标消耗体力', '材料序号'])
+export const ANOMALY_TASKS = ['daily_anomaly', 'daily_anomaly_hunter']
+
+export function planColumnFieldName(configs: PlanConfigs, column: string): string {
+  const task = anomalyTask(configs)
+  return column === '材料序号' ? materialFieldName(task['任务类型']) : column
+}
+
+export function planColumnValue(configs: PlanConfigs, column: string): string | number | undefined {
+  if (column === '体力任务') return staminaValue(configs)
+  const task = anomalyTask(configs)
+  const raw = column === '材料序号' ? task[materialFieldName(task['任务类型'])] : task[column]
+  return typeof raw === 'number' || typeof raw === 'string' ? raw : undefined
+}
+
+export function isPlanColumnDisabled(configs: PlanConfigs, column: string): boolean {
+  if (column === '体力任务') return false
+  if (staminaValue(configs) === '__custom') return true
+  const active = activityOf(configs)
+  if (!active) return true
+  if (column === '目标消耗体力') return false
+  if (column === '追猎目标') return active !== 'daily_anomaly_hunter'
+  if (active === 'daily_anomaly_hunter') return true
+  const anomaly = fileGroup(configs, CONFIGS_FILE).daily_anomaly
+  const kind = isObject(anomaly) ? anomaly['任务类型'] : undefined
+  return column === '具体奖励目标'
+    ? kind !== '经验与甲硬币'
+    : column === '材料序号' && !['异能升级材料', '弧盘突破材料', '空幕'].includes(String(kind))
+}
