@@ -7,7 +7,7 @@ import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { PanelRequestError, requestEditor } from '../../shared/editorRequests'
 import { translateEditorLabel } from '../../shared/editorLabels'
 import { createOperationFeedback, operationFeedbackKey } from '../../shared/operationFeedback'
-import type { JsonValue } from '../../shared/configTypes'
+import { mergeJsonPatch, type JsonValue } from '../../shared/configTypes'
 import ConfigEditor from './ConfigEditor.vue'
 import type { EditorDetail } from './editorTypes'
 import { accountDraftKey, clearPendingAccountDraft, readPendingAccountDraft, writePendingAccountDraft } from './pendingAccountDrafts'
@@ -245,8 +245,22 @@ async function saveBatch() {
     partial = cause
   }
   const saved = new Set(partial?.updatedFiles.map(file => file.toLowerCase()))
+  const savedPatches = new Map<string, Record<string, JsonValue>>()
   for (const [file, patch] of Object.entries(submitted)) {
-    if ((!partial || saved.has(file.toLowerCase())) && changes.value[file] === patch) {
+    const key = file.toLowerCase()
+    if (!partial || saved.has(key)) savedPatches.set(key, patch)
+  }
+  if (detail.value && savedPatches.size) {
+    detail.value = {
+      ...detail.value,
+      files: detail.value.files.map(file => {
+        const patch = savedPatches.get(file.filename.toLowerCase())
+        return patch ? { ...file, currentData: mergeJsonPatch(file.currentData ?? {}, patch) } : file
+      }),
+    }
+  }
+  for (const [file, patch] of Object.entries(submitted)) {
+    if (savedPatches.has(file.toLowerCase()) && changes.value[file] === patch) {
       delete changes.value[file]
     }
   }

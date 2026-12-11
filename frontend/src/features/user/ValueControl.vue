@@ -62,14 +62,17 @@ const label = (value: JsonValue) =>
 const jsonDraft = ref('')
 const editingJson = ref(false)
 const textDraft = ref('')
+const editingText = ref(false)
 const numberDraft = ref<number | string | null>(null)
+const editingNumber = ref(false)
 watch(
   [() => props.invalid, () => props.value],
   ([invalidText, val]) => {
-    textDraft.value = String(val ?? '')
-    numberDraft.value = typeof val === 'number' ? val : null
-    if (editingJson.value) return
-    jsonDraft.value = invalidText ?? (val === undefined ? '' : JSON.stringify(val, null, 2))
+    if (!editingText.value) textDraft.value = String(val ?? '')
+    if (!editingNumber.value) numberDraft.value = typeof val === 'number' ? val : null
+    if (!editingJson.value) {
+      jsonDraft.value = invalidText ?? (val === undefined ? '' : JSON.stringify(val, null, 2))
+    }
   },
   { immediate: true }
 )
@@ -77,11 +80,12 @@ watch(
 function numberChanged(val: number | string | null) {
   const num =
     typeof val === 'number' ? val : typeof val === 'string' && val.trim() ? Number(val) : NaN
-  if (!Number.isFinite(num)) return
-  if (props.field.min !== null && num < props.field.min) return
-  if (props.field.max !== null && num > props.field.max) return
-  if (isInteger.value && !Number.isInteger(num)) return
+  if (!Number.isFinite(num)) return false
+  if (props.field.min !== null && num < props.field.min) return false
+  if (props.field.max !== null && num > props.field.max) return false
+  if (isInteger.value && !Number.isInteger(num)) return false
   if (num !== props.value) emit('change', num)
+  return true
 }
 
 function stageNumber(value: number | string | null) {
@@ -90,7 +94,15 @@ function stageNumber(value: number | string | null) {
 }
 
 function commitNumber() {
-  if (props.commitOnBlur) numberChanged(numberDraft.value)
+  if (props.commitOnBlur) return numberChanged(numberDraft.value)
+  return true
+}
+
+function blurNumber() {
+  editingNumber.value = false
+  if (!commitNumber()) {
+    numberDraft.value = typeof props.value === 'number' ? props.value : null
+  }
 }
 
 function stageText(val: string) {
@@ -102,6 +114,11 @@ function commitText() {
   if (props.commitOnBlur && textDraft.value !== String(props.value ?? '')) {
     emit('change', textDraft.value)
   }
+}
+
+function blurText() {
+  editingText.value = false
+  commitText()
 }
 
 function onFileInputChange(event: Event) {
@@ -238,8 +255,9 @@ async function pick() {
       :precision="isInteger ? 0 : undefined"
       :disabled="disabled"
       style="width: 100%"
+      @focus="editingNumber = true"
       @change="stageNumber"
-      @blur="commitNumber"
+      @blur="blurNumber"
       @press-enter="commitNumber"
     />
 
@@ -248,8 +266,9 @@ async function pick() {
       :rows="3"
       :value="textDraft"
       :disabled="disabled"
+      @focus="editingText = true"
       @update:value="stageText"
-      @blur="commitText"
+      @blur="blurText"
     />
 
     <a-space-compact v-else-if="field.type === 'file'" block>
@@ -258,9 +277,10 @@ async function pick() {
         :value="textDraft"
         :placeholder="t('fields.choose')"
         :disabled="disabled"
+        @focus="editingText = true"
         @update:value="stageText"
         @change="onFileInputChange"
-        @blur="commitText"
+        @blur="blurText"
         @press-enter="commitText"
       />
       <a-button :disabled="disabled" @click="pick">
@@ -278,8 +298,9 @@ async function pick() {
       v-else-if="field.type === 'text' || field.type === 'string'"
       :value="textDraft"
       :disabled="disabled"
+      @focus="editingText = true"
       @update:value="stageText"
-      @blur="commitText"
+      @blur="blurText"
       @press-enter="commitText"
     />
 
