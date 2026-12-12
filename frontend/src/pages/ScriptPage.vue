@@ -20,7 +20,7 @@ const launcherExe = String.raw`NTELauncher\NTEGame.exe`
             {{ t('script.pcGameExeHint', { path: gameExe }) }}
           </li>
           <li>
-            <strong>{{ t('config.Game.Path') }}</strong>
+            <strong>{{ t('script.pcLauncherLabel') }}</strong>
             {{ t('script.pcLauncherHint', { path: launcherExe, rootExe: 'NTELauncher.exe' }) }}
           </li>
         </ul>
