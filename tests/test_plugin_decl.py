@@ -45,11 +45,11 @@ def test_oknte_script_type_declaration():
     assert issubclass(ScriptViewTask, ScriptViewWorker)
 
 
-def test_compatibility_routes_and_mcp_operation_ids():
+def test_plugin_routes_preserve_mcp_operation_ids():
     app = FastAPI()
     app.include_router(Plugin.api_router)
     paths = app.openapi()["paths"]
-    prefix = "/api/scripts/oknte"
+    prefix = "/api/plugin/oknte_adapter/oknte"
     assert {path for path in paths if path.startswith(prefix)} == {
         f"{prefix}/task-argument",
         f"{prefix}/configs/list",
@@ -63,4 +63,4 @@ def test_compatibility_routes_and_mcp_operation_ids():
     assert paths[f"{prefix}/configs/batch-update"]["post"]["operationId"] == (
         "batch_update_oknte_configs_api_scripts_oknte_configs_batch_update_post"
     )
-    assert not any(path.startswith("/api/plugin/oknte_adapter") for path in paths)
+    assert not any(path.startswith("/api/scripts/oknte") for path in paths)

@@ -21,7 +21,7 @@ from copy import deepcopy
 from pathlib import Path as NativePath
 from typing import Annotated, Any, ClassVar, Literal
 
-from auto_mas_core import DesktopSessionRunFields, ScriptEntry
+from auto_mas_core import DesktopSessionRunFields, GameBinding, ScriptEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -29,6 +29,7 @@ from auto_mas_core.host.config import (
     Virtual,
     collection,
     ui,
+    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.config_types import (
@@ -40,13 +41,39 @@ from auto_mas_core.host.config_types import (
     path_policy,
 )
 from auto_mas_core.host.models_config_shared import (
-    _migrate_oknte_launch_mode_default,
     none_as,
 )
 from auto_mas_core.host.utils import get_logger
 from pydantic import Field
 
 from .user import OkNteUserConfig
+
+
+# 旧配置转换归本专项维护，不调用宿主私有迁移函数。
+def _migrate_oknte_launch_mode_default(data: dict) -> tuple[dict, bool]:
+    """为存量 OK-NTE 脚本固化升级前的启动方式「启动器界面」。
+
+    ``Game.LaunchMode`` 是新增字段且类默认值定为 ``Autoplay``（静默启动）；
+    升级前的存量脚本配置里没有该键，若不补值会随新默认落到 ``Autoplay``，
+    而升级前「任务前启动游戏」走的只有「打开启动器界面 + 点开始游戏」这一条
+    路——静默启动不驱动启动器弹窗、也不驱动游戏更新，直接改默认会让这部分
+    用户从「能跑」变「启动失败」。故 load 前缺键注入升级前的 ``LauncherUi``；
+    Game 段缺失（手工编辑/截断文件）同样按存量处理；Game 段损坏（非 dict）
+    时跳过注入交给 load 的纠错路径重建，不在此崩掉启动。显式保存过该键的
+    配置原样保留；新建托管由类默认落盘 ``Autoplay``，不走此路径。
+
+    Returns:
+        (迁移后的配置字典, 是否发生了注入)
+    """
+    normalized_data = deepcopy(data) if isinstance(data, dict) else {}
+    if "Game" not in normalized_data:
+        normalized_data["Game"] = {}
+    game = normalized_data["Game"]
+    if isinstance(game, dict) and "LaunchMode" not in game:
+        game["LaunchMode"] = "LauncherUi"
+        return normalized_data, True
+    return normalized_data, False
+
 
 logger = get_logger("OK-NTE 配置")
 
@@ -107,8 +134,20 @@ def _merge_collection_payload(
 class OkNteConfig(ScriptEntry):
     """OK-NTE 配置（ok-script 线）"""
 
+    game: Annotated[
+        GameBinding,
+        ui(
+            visibility=lambda entry: (
+                UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
+            )
+        ),
+    ] = Field(default_factory=GameBinding)
+
     related_config: ClassVar = {}
-    ui_native_session = "config"
+
+    @ui_visibility("action.edit_native")
+    def _edit_native_visibility(self) -> UiVisibility:
+        return self.native_config_visibility()
 
     class GameFields(ConfigGroup):
         AccountSwitch: bool = Field(
