@@ -124,6 +124,20 @@ export function isPlainJsonObject(value: unknown): value is Record<string, JsonV
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+export function mergeJsonPatch(
+  base: Record<string, JsonValue>,
+  patch: Record<string, JsonValue>
+): Record<string, JsonValue> {
+  const next: Record<string, JsonValue> = { ...base }
+  for (const [key, value] of Object.entries(patch)) {
+    next[key] =
+      isPlainJsonObject(next[key]) && isPlainJsonObject(value)
+        ? mergeJsonPatch(next[key], value)
+        : value
+  }
+  return next
+}
+
 export function readJsonPath(
   root: Record<string, JsonValue> | undefined,
   path: string[]

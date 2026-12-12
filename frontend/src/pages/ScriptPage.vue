@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { GameBindingBlock } from '@auto-mas/blocks'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
 import { translateEditorLabel } from '../shared/editorLabels'
@@ -28,7 +27,6 @@ const launcherExe = String.raw`NTELauncher\NTEGame.exe`
       </template>
     </a-alert>
     <ScriptPanel :panel="panel" />
-    <GameBindingBlock :panel="panel" />
   </div>
 </template>
 

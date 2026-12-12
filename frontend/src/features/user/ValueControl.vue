@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { selectPopupProps } from '../../shared/selectProps'
 import { computed, inject, ref, watch } from 'vue'
-import { FolderOpenOutlined } from '@ant-design/icons-vue'
-import { SwitchTile } from '@auto-mas/ui'
+import { FileOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
+import { FieldLabelWithHint } from '@auto-mas/ui'
 import type { PluginPanelContext } from '@auto-mas/host'
 import { operationFeedbackKey } from '../../shared/operationFeedback'
 import { translateEditorLabel } from '../../shared/editorLabels'
@@ -17,6 +18,8 @@ const props = withDefaults(
     panel: PluginPanelContext
     labels: Record<string, string>
     disabled?: boolean
+    commitOnBlur?: boolean
+    hideLabel?: boolean
   }>(),
   { disabled: false }
 )
@@ -40,7 +43,8 @@ const complexList = computed(() => {
   const types = new Set(props.value.map(item => typeof item))
   return types.has('object') || types.size > 1
 })
-const numeric = computed(() => ['integer', 'number', 'float'].includes(props.field.type))
+const isInteger = computed(() => props.field.type === 'int' || props.field.type === 'integer')
+const numeric = computed(() => isInteger.value || ['number', 'float'].includes(props.field.type))
 const rawOptions = computed(() => {
   const current = multiple.value && Array.isArray(props.value) ? props.value : [props.value]
   const byKey = new Map<string, JsonValue>()
@@ -56,24 +60,75 @@ const label = (value: JsonValue) =>
   props.labels[String(value)] ?? (value === null ? 'null' : String(value))
 
 const jsonDraft = ref('')
+const editingJson = ref(false)
+const textDraft = ref('')
+const editingText = ref(false)
+const numberDraft = ref<number | string | null>(null)
+const editingNumber = ref(false)
 watch(
   [() => props.invalid, () => props.value],
   ([invalidText, val]) => {
-    jsonDraft.value = invalidText ?? (val === undefined ? '' : JSON.stringify(val, null, 2))
+    if (!editingText.value) textDraft.value = String(val ?? '')
+    if (!editingNumber.value) numberDraft.value = typeof val === 'number' ? val : null
+    if (!editingJson.value) {
+      jsonDraft.value = invalidText ?? (val === undefined ? '' : JSON.stringify(val, null, 2))
+    }
   },
   { immediate: true }
 )
 
 function numberChanged(val: number | string | null) {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return
-  if (props.field.min !== null && val < props.field.min) return
-  if (props.field.max !== null && val > props.field.max) return
-  if (props.field.type === 'integer' && !Number.isInteger(val)) return
-  emit('change', val)
+  const num =
+    typeof val === 'number' ? val : typeof val === 'string' && val.trim() ? Number(val) : NaN
+  if (!Number.isFinite(num)) return false
+  if (props.field.min !== null && num < props.field.min) return false
+  if (props.field.max !== null && num > props.field.max) return false
+  if (isInteger.value && !Number.isInteger(num)) return false
+  if (num !== props.value) emit('change', num)
+  return true
 }
 
-function commitJson() {
-  const text = jsonDraft.value
+function stageNumber(value: number | string | null) {
+  numberDraft.value = value
+  if (!props.commitOnBlur) numberChanged(value)
+}
+
+function commitNumber() {
+  if (props.commitOnBlur) return numberChanged(numberDraft.value)
+  return true
+}
+
+function blurNumber() {
+  editingNumber.value = false
+  if (!commitNumber()) {
+    numberDraft.value = typeof props.value === 'number' ? props.value : null
+  }
+}
+
+function stageText(val: string) {
+  textDraft.value = val
+  if (!props.commitOnBlur) emit('change', val)
+}
+
+function commitText() {
+  if (props.commitOnBlur && textDraft.value !== String(props.value ?? '')) {
+    emit('change', textDraft.value)
+  }
+}
+
+function blurText() {
+  editingText.value = false
+  commitText()
+}
+
+function onFileInputChange(event: Event) {
+  if (props.commitOnBlur && event.type === 'click') {
+    textDraft.value = ''
+    commitText()
+  }
+}
+
+function commitJson(text: string, apply: boolean) {
   try {
     const parsed = JSON.parse(text) as JsonValue
     if (list.value && !Array.isArray(parsed)) throw new TypeError('Expected an array')
@@ -84,8 +139,10 @@ function commitJson() {
     ) {
       throw new TypeError('Expected unique list entries')
     }
-    emit('change', parsed)
-    emit('invalid')
+    if (apply) {
+      if (JSON.stringify(parsed) !== JSON.stringify(props.value)) emit('change', parsed)
+      emit('invalid')
+    }
   } catch {
     emit('invalid', text)
   }
@@ -103,38 +160,39 @@ async function pick() {
     return [{ name: match[1].trim() || group, extensions }]
   })
   await run(async () => {
-    const { path } = await props.panel.pickPath({
+    const result = await props.panel.pickPath({
       mode: spec?.selectorType ?? 'file',
-      defaultPath: String(props.value ?? '') || undefined,
+      defaultPath: textDraft.value || String(props.value ?? '') || undefined,
       filters: filters?.length ? filters : undefined,
     })
-    if (path) emit('change', path)
+    if (result.path) {
+      textDraft.value = result.path
+      emit('change', result.path)
+    }
   })
 }
 </script>
 
 <template>
-  <SwitchTile
-    v-if="field.type === 'boolean'"
-    :title="field.label || field.name"
-    :description="field.description || undefined"
-    :checked="value === true"
-    :disabled="disabled"
-    @change="(checked: boolean) => emit('change', checked)"
-  />
-
   <a-form-item
-    v-else
     :validate-status="invalid !== undefined ? 'error' : undefined"
     :help="invalid !== undefined ? t('fields.invalidJson') : undefined"
-    :extra="field.description || undefined"
+    :style="{ marginBottom: 0 }"
   >
-    <template #label>
-      <span class="oknte-form-label">{{ field.label || field.name }}</span>
+    <template v-if="!hideLabel" #label>
+      <FieldLabelWithHint :text="field.label || field.name" :hint="field.description || undefined" variant="form" />
     </template>
 
+    <a-switch
+      v-if="['boolean', 'bool'].includes(field.type)"
+      :checked="value === true"
+      :aria-label="field.label || field.name"
+      :disabled="disabled"
+      @change="(checked: boolean) => emit('change', checked)"
+    />
+
     <RoutineItems
-      v-if="field.type === 'routine_items'"
+      v-else-if="field.type === 'routine_items'"
       :field="field"
       :value="value"
       :labels="labels"
@@ -144,9 +202,9 @@ async function pick() {
     />
 
     <a-select
+      v-bind="selectPopupProps"
       v-else-if="multiple"
       mode="multiple"
-      size="large"
       :value="selected"
       :disabled="disabled"
       style="width: 100%"
@@ -175,8 +233,8 @@ async function pick() {
     />
 
     <a-select
+      v-bind="selectPopupProps"
       v-else-if="field.type === 'select'"
-      size="large"
       :value="value !== undefined ? JSON.stringify(value) : undefined"
       :placeholder="t('fields.choose')"
       :disabled="disabled"
@@ -190,46 +248,60 @@ async function pick() {
 
     <a-input-number
       v-else-if="numeric"
-      size="large"
-      :value="typeof value === 'number' ? value : null"
+      :value="numberDraft"
       :min="field.min ?? undefined"
       :max="field.max ?? undefined"
-      :step="field.step ?? (field.type === 'integer' ? 1 : 0.1)"
-      :precision="field.type === 'integer' ? 0 : undefined"
+      :step="field.step ?? (isInteger ? 1 : 0.1)"
+      :precision="isInteger ? 0 : undefined"
       :disabled="disabled"
       style="width: 100%"
-      @change="numberChanged"
+      @focus="editingNumber = true"
+      @change="stageNumber"
+      @blur="blurNumber"
+      @press-enter="commitNumber"
     />
 
     <a-textarea
       v-else-if="field.type === 'multiline' || field.type === 'textarea'"
       :rows="3"
-      :value="String(value ?? '')"
+      :value="textDraft"
       :disabled="disabled"
-      @update:value="(val: string) => emit('change', val)"
+      @focus="editingText = true"
+      @update:value="stageText"
+      @blur="blurText"
     />
 
-    <a-input-group v-else-if="field.type === 'file'" compact class="oknte-path-group">
+    <a-space-compact v-else-if="field.type === 'file'" block>
       <a-input
-        size="large"
-        :value="String(value ?? '')"
+        allow-clear
+        :value="textDraft"
+        :placeholder="t('fields.choose')"
         :disabled="disabled"
-        @update:value="(val: string) => emit('change', val)"
+        @focus="editingText = true"
+        @update:value="stageText"
+        @change="onFileInputChange"
+        @blur="blurText"
+        @press-enter="commitText"
       />
-      <a-button size="large" class="oknte-path-btn" :disabled="disabled" @click="pick">
-        <template #icon><FolderOpenOutlined /></template>
+      <a-button :disabled="disabled" @click="pick">
+        <template #icon>
+          <FolderOpenOutlined v-if="field.fileSelector?.selectorType === 'folder'" />
+          <FileOutlined v-else />
+        </template>
         {{ t('fields.choose') }}
       </a-button>
-    </a-input-group>
+    </a-space-compact>
 
-    <a-input v-else-if="field.type === 'null'" size="large" value="null" readonly :disabled="disabled" />
+    <a-input v-else-if="field.type === 'null'" value="null" readonly :disabled="disabled" />
 
     <a-input
       v-else-if="field.type === 'text' || field.type === 'string'"
-      size="large"
-      :value="String(value ?? '')"
+      :value="textDraft"
       :disabled="disabled"
-      @update:value="(val: string) => emit('change', val)"
+      @focus="editingText = true"
+      @update:value="stageText"
+      @blur="blurText"
+      @press-enter="commitText"
     />
 
     <a-textarea
@@ -239,7 +311,9 @@ async function pick() {
       :disabled="disabled"
       :status="invalid !== undefined ? 'error' : undefined"
       class="oknte-json-textarea"
-      @blur="commitJson"
+      @focus="editingJson = true"
+      @update:value="(text: string) => commitJson(text, !commitOnBlur)"
+      @blur="editingJson = false; commitJson(jsonDraft, true)"
     />
   </a-form-item>
 </template>

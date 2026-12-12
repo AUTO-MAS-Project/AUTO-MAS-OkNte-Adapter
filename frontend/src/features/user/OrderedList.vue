@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { selectPopupProps } from '../../shared/selectProps'
 import { computed, ref } from 'vue'
 import {
   ArrowDownOutlined,
@@ -94,8 +95,8 @@ function reorder(index: number, destination?: number) {
         <span class="oknte-list-index">{{ index + 1 }}</span>
 
         <a-select
+          v-bind="selectPopupProps"
           v-if="options.length"
-          size="large"
           :value="serialize(item)"
           :disabled="disabled"
           :aria-label="t('fields.entry', { number: index + 1 })"
@@ -129,7 +130,6 @@ function reorder(index: number, destination?: number) {
 
         <a-input-number
           v-else-if="entryType === 'number'"
-          size="large"
           :value="typeof item === 'number' ? item : null"
           :disabled="disabled"
           :aria-label="t('fields.entry', { number: index + 1 })"
@@ -139,7 +139,6 @@ function reorder(index: number, destination?: number) {
 
         <a-input
           v-else
-          size="large"
           :value="String(item)"
           :disabled="disabled"
           :aria-label="t('fields.entry', { number: index + 1 })"
@@ -182,9 +181,10 @@ function reorder(index: number, destination?: number) {
     </div>
 
     <div class="oknte-ordered-add">
+      <span class="oknte-list-index oknte-list-index--add" aria-hidden="true">+</span>
       <a-select
+        v-bind="selectPopupProps"
         v-if="options.length || entryType === 'boolean'"
-        size="large"
         :value="newEntry || undefined"
         :placeholder="t('fields.choose')"
         :disabled="disabled"
@@ -204,7 +204,6 @@ function reorder(index: number, destination?: number) {
 
       <a-input-number
         v-else-if="entryType === 'number'"
-        size="large"
         :value="newEntry === '' ? null : Number(newEntry)"
         :placeholder="t('fields.newEntry')"
         :disabled="disabled"
@@ -221,7 +220,6 @@ function reorder(index: number, destination?: number) {
       <a-input
         v-else
         v-model:value="newEntry"
-        size="large"
         :placeholder="t('fields.newEntry')"
         :disabled="disabled"
         :aria-label="t('fields.newEntry')"
@@ -229,7 +227,7 @@ function reorder(index: number, destination?: number) {
         @press-enter="add"
       />
 
-      <a-button size="large" :disabled="disabled || !canAdd" @click="add">
+      <a-button :disabled="disabled || !canAdd" @click="add">
         <template #icon><PlusOutlined /></template>
         {{ t('fields.add') }}
       </a-button>
