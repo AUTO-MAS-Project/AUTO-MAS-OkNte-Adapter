@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { GameBindingBlock } from '@auto-mas/blocks'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
 
@@ -18,7 +17,6 @@ const canEditNative = computed(() =>
 <template>
   <div class="oknte-page">
     <ScriptPanel :panel="panel" />
-    <GameBindingBlock :panel="panel" />
     <div v-if="canEditNative">
       <a-button
         :disabled="panel.locked.value || panel.busy.value || panel.nativeSessionActive?.value"

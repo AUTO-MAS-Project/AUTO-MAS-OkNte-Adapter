@@ -23,13 +23,13 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from tempfile import mkdtemp
+from typing import TYPE_CHECKING
 
 from auto_mas_core import ModeWorker, TaskMode, UserExpander
 from auto_mas_core.host import core_notify_report as _node_report
 from auto_mas_core.host.config import ConfigCollection, config_manager
 from auto_mas_core.host.core import Config, Notify, Publisher
 from auto_mas_core.host.core_notify_task_content import push_maintenance_notice
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_notification_report import (
     TaskResultReport,
     UserReportText,
@@ -44,12 +44,14 @@ from auto_mas_core.host.task_proxy_helpers import (
 from auto_mas_core.host.utils import LOG_TYPE_ERROR, TASK_MODE_ZH, get_logger, log_box
 from auto_mas_core.host.utils import io as _utils_io
 
-from .auto_proxy import AutoProxyTask
 from .config import OkNteConfig, OkNtePlanConfig, OkNteUserConfig
 from .config_session import ScriptConfigTask, ScriptViewTask
 from .tools.backup_archive import archive_native_backup
 from .tools.native_config import config_file_fingerprint
 from .tools.runtime import OkNteProcessManager
+
+if TYPE_CHECKING:
+    from .auto_proxy import AutoProxyTask
 
 logger = get_logger("OK-NTE 调度器")
 
@@ -65,14 +67,15 @@ class OkNteExpander(UserExpander[OkNteConfig]):
 
     maintenance_message = "异环正在维护"
 
-    def __init__(self, script, config: OkNteConfig):
-        super().__init__(script, config)
+    def __init__(self, script, config: OkNteConfig, *, device=None):
+        super().__init__(script, config, device=device)
         self.user_config: ConfigCollection[OkNteUserConfig] = config.users
         self.begin_time = ""
         self.temp_path: Path | None = None
         self.script_config_path: Path | None = None
         self.game_manager: ClientProcess | None = None
         self.had_original_script_config = False
+        self._prepared = False
         self._snapshot_prepared = False
         self._config_handoff_blocked = False
         self.plan_locks: list[tuple[OkNtePlanConfig, object]] = []
@@ -131,7 +134,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         if script_config.Game.Enabled and (
             script_config.Game.LaunchBeforeTask or script_config.Game.CloseOnFinish
         ):
-            self.game_manager = ClientProcess()
+            self.game_manager = ClientProcess(device=self.device)
 
         script_config_path = script_config.Script.ConfigPath
         if script_config_path is None:
@@ -171,17 +174,21 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             archive_native_backup(
                 self.script_config_path, script_config.Script.ConfigPathMode
             )
+        self._prepared = True
 
     def build_worker(
-        self, user: TaskUserItem, config: OkNteUserConfig | None
+        self, user: TaskUserItem, config: OkNteUserConfig | None, *, device=None
     ) -> ModeWorker:
         mode = self.task_info.mode
         if mode == TaskMode.AUTO_PROXY:
-            return AutoProxyTask(self, user, config)
+            # 执行账号时才加载 OCR 和原生窗口依赖，插件导入不提前初始化它们。
+            from .auto_proxy import AutoProxyTask
+
+            return AutoProxyTask(self, user, config, device=device)
         if mode == TaskMode.SCRIPT_CONFIG:
-            return ScriptConfigTask(self, user, config)
+            return ScriptConfigTask(self, user, config, device=device)
         if mode == TaskMode.SCRIPT_VIEW:
-            return ScriptViewTask(self, user, config)
+            return ScriptViewTask(self, user, config, device=device)
         raise ValueError(f"不支持的任务模式: {mode}")
 
     async def spawn(self, child: ModeWorker) -> None:
@@ -190,10 +197,11 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         try:
             await super().spawn(child)
         finally:
-            if isinstance(child, AutoProxyTask):
+            if self.task_info.mode == TaskMode.AUTO_PROXY:
                 self._proxy_tasks[child.user_info.uid] = child
-        if isinstance(child, AutoProxyTask) and not await self._confirm_script_stopped(
-            self.script_config
+        if (
+            self.task_info.mode == TaskMode.AUTO_PROXY
+            and not await self._confirm_script_stopped(self.script_config)
         ):
             self._config_handoff_blocked = True
             message = "无法确认旧 OK-NTE 进程已退出，已停止处理后续账号"
@@ -329,8 +337,12 @@ class OkNteExpander(UserExpander[OkNteConfig]):
 
     @property
     def all_users_maintenance_skipped(self) -> bool:
-        return bool(self._proxy_tasks) and all(
-            task.maintenance_skipped for task in self._proxy_tasks.values()
+        users = list(self.script_info.users.values())
+        return bool(users) and all(
+            user.status == "跳过"
+            and (worker := self._proxy_tasks.get(user.uid)) is not None
+            and worker.maintenance_skipped
+            for user in users
         )
 
     async def finish(self) -> None:
@@ -338,7 +350,18 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             await self._restore_script_config_from_temp()
             if self.task_info.mode == TaskMode.AUTO_PROXY:
                 await config_manager.flush()
-                await self._push_proxy_report()
+                users = list(self.script_info.users.values())
+                if (
+                    self._prepared
+                    and users
+                    and (
+                        self._proxy_tasks
+                        or any(
+                            user.status in ("完成", "跳过", "异常") for user in users
+                        )
+                    )
+                ):
+                    await self._push_proxy_report()
         finally:
             for plan, ticket in reversed(self.plan_locks):
                 await plan.unlock(ticket)
@@ -374,29 +397,33 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             f"{self.script_info.name or '空白'}的{mode_zh}任务报告"
         )
         end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        summary_text = (
-            f"任务开始时间：{self.begin_time}\n"
-            f"任务结束时间：{end_time}\n"
-            f"完成：{completed}，跳过：{skipped}，未完成：{uncompleted}"
-        )
-        if user_result_text:
-            summary_text = f"{summary_text}\n\n{user_result_text}"
         try:
             if self.all_users_maintenance_skipped:
                 await push_maintenance_notice(
                     message=self.maintenance_message, task_info=self.task_info
                 )
             else:
+                report = TaskResultReport.from_message(
+                    {
+                        "title": f"{mode_zh}任务报告",
+                        "script_name": self.script_info.name or "空白",
+                        "start_time": self.begin_time,
+                        "end_time": end_time,
+                        "completed_count": completed,
+                        "uncompleted_count": uncompleted,
+                        "result": user_result_text or self.script_info.result,
+                    }
+                )
                 await Notify.push_proxy_result(
                     title=title,
-                    report=TaskResultReport.from_message(summary_text),
+                    report=report,
                     task_info=self.task_info,
                 )
         except Exception as exc:
             logger.opt(exception=True).warning(f"推送代理结果时出现异常: {exc}")
             await Publisher.send(
                 id=self.task_info.task_id,
-                type=protocol.TASK_NOTICE,
+                type="task.notice",
                 data=WSTaskNoticeData(
                     sourceScriptType="OkNte",
                     level="error",
@@ -425,11 +452,13 @@ class OkNteExpander(UserExpander[OkNteConfig]):
                 details = _node_report.render_aggregate_push_log(entries)
             else:
                 details = _node_report.render_scatter_push_log(entries)
+            detail_lines = tuple(details)
+            user.set_completion_details(detail_lines)
             report_rows.append(
                 UserReportText(
                     name=user.name,
                     result=user.result,
-                    detail_lines=tuple(details),
+                    detail_lines=detail_lines,
                 )
             )
         return _node_report.render_user_result_text(report_rows)

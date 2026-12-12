@@ -33,6 +33,7 @@ from .config_schema import (
     DEFAULT_CONFIG_DATA,
     PLUGIN_CONFIG_GROUP,
     _normalize_daily_routine_items,
+    _translate,
     build_fields_for_config,
     get_all_config_info,
     load_oknte_option_labels,
@@ -312,7 +313,9 @@ def list_configs_with_warnings(
                 configs_info = [
                     {
                         "filename": filename,
-                        "displayName": filename.removesuffix(".json"),
+                        "displayName": _translate(
+                            filename.removesuffix(".json"), option_labels
+                        ),
                         "group": PLUGIN_CONFIG_GROUP,
                         "taskIndex": None,
                         "fieldCount": 1,

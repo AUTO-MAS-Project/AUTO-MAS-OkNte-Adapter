@@ -35,7 +35,7 @@ from .panel_api import router as panel_router
 from .tools.restore_service import RESTORE_POOLS
 
 router = APIRouter()
-router.include_router(oknte_router, prefix="/api/scripts", tags=["OKNTE"])
+router.include_router(oknte_router, prefix=f"/api/plugin/{PLUGIN_ID}", tags=["OKNTE"])
 router.include_router(
     panel_router, prefix=f"/api/plugin/{PLUGIN_ID}", include_in_schema=False
 )
@@ -68,7 +68,6 @@ class Plugin(ScriptAdapterPlugin):
         ),
         restore_pools=tuple(RESTORE_POOLS),
         desktop_session_check=desktop_session_check,
-        game_kinds=("client",),
         activity_game="nte",
     )
 
