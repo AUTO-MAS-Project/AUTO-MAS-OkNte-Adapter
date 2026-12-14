@@ -39,7 +39,7 @@ def test_oknte_script_type_declaration():
 
     child = ExecutionSessionSpec(kind="child_session")
     for elevated in (False, True):
-        context = ExecutionSessionCheckContext(child, elevated)
+        context = ExecutionSessionCheckContext(child)
         assert decl.execution_session_check(OkNteConfig(), context) is None
         assert (
             decl.execution_session_check(GeneralConfig(), context)
