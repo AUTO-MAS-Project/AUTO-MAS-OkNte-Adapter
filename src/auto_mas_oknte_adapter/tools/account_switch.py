@@ -679,18 +679,4 @@ async def async_switch_account(
     account_id: str, *, on_log: Callable[[str], None] | None = None
 ) -> bool:
     """async 版本：在后台线程执行完整切换流程，避免阻塞事件循环。"""
-    from auto_mas_core.host.utils_common_process_session import desktop_process_target
-
-    if (desktop := desktop_process_target.get()) is not None:
-        from auto_mas_core.host.task_desktop_session_worker import run_desktop_action
-
-        from ..desktop_actions import PLUGIN_PATH
-
-        return await run_desktop_action(
-            desktop,
-            "oknte_switch_account",
-            {"account_id": account_id, "plugin_path": PLUGIN_PATH},
-            on_log,
-        )
-
     return await asyncio.to_thread(account_switch, account_id, on_log=on_log)

@@ -34,10 +34,15 @@ def test_oknte_script_type_declaration():
         ("mas", "user"),
         ("native", "script"),
     ]
+    from auto_mas_core.adapters.script import ExecutionSessionCheckContext
+    from auto_mas_core.execution_session import ExecutionSessionSpec
+
+    child = ExecutionSessionSpec(kind="child_session")
     for elevated in (False, True):
-        assert decl.desktop_session_check(OkNteConfig(), elevated) is None
+        context = ExecutionSessionCheckContext(child, elevated)
+        assert decl.execution_session_check(OkNteConfig(), context) is None
         assert (
-            decl.desktop_session_check(GeneralConfig(), elevated)
+            decl.execution_session_check(GeneralConfig(), context)
             == "unsupported_config"
         )
     assert issubclass(AutoProxyTask, AutoProxyWorker)

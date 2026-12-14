@@ -1,4 +1,5 @@
 import asyncio
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -121,7 +122,7 @@ async def test_launcher_startup(
         "create_time": 1000 + (runtime_at or 0),
     }
     body = SimpleNamespace(
-        pid=123, as_dict=lambda *, attrs: {attr: fields[attr] for attr in attrs}
+        pid=os.getpid(), as_dict=lambda *, attrs: {attr: fields[attr] for attr in attrs}
     )
     clock = SimpleNamespace(monotonic=lambda: elapsed, time=lambda: 1000 + elapsed)
     monkeypatch.setattr(runtime, "time", clock)
