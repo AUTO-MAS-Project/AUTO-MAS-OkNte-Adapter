@@ -23,20 +23,19 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from tempfile import mkdtemp
+from typing import TYPE_CHECKING
 
 from auto_mas_core import ModeWorker, TaskMode, UserExpander
 from auto_mas_core.host import core_notify_report as _node_report
 from auto_mas_core.host.config import ConfigCollection, config_manager
 from auto_mas_core.host.core import Config, Notify, Publisher
 from auto_mas_core.host.core_notify_task_content import push_maintenance_notice
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_notification_report import (
     TaskResultReport,
     UserReportText,
 )
 from auto_mas_core.host.models_schema import WSTaskNoticeData
 from auto_mas_core.host.models_task import TaskUserItem
-from auto_mas_core.host.task_client import ClientProcess
 from auto_mas_core.host.task_proxy_helpers import (
     user_uses_native_base,
     user_uses_quick_config,
@@ -44,12 +43,14 @@ from auto_mas_core.host.task_proxy_helpers import (
 from auto_mas_core.host.utils import LOG_TYPE_ERROR, TASK_MODE_ZH, get_logger, log_box
 from auto_mas_core.host.utils import io as _utils_io
 
-from .auto_proxy import AutoProxyTask
 from .config import OkNteConfig, OkNtePlanConfig, OkNteUserConfig
 from .config_session import ScriptConfigTask, ScriptViewTask
 from .tools.backup_archive import archive_native_backup
 from .tools.native_config import config_file_fingerprint
 from .tools.runtime import OkNteProcessManager
+
+if TYPE_CHECKING:
+    from .auto_proxy import AutoProxyTask
 
 logger = get_logger("OK-NTE 调度器")
 
@@ -65,13 +66,12 @@ class OkNteExpander(UserExpander[OkNteConfig]):
 
     maintenance_message = "异环正在维护"
 
-    def __init__(self, script, config: OkNteConfig):
-        super().__init__(script, config)
+    def __init__(self, script, config: OkNteConfig, *, device=None):
+        super().__init__(script, config, device=device)
         self.user_config: ConfigCollection[OkNteUserConfig] = config.users
         self.begin_time = ""
         self.temp_path: Path | None = None
         self.script_config_path: Path | None = None
-        self.game_manager: ClientProcess | None = None
         self.had_original_script_config = False
         self._prepared = False
         self._snapshot_prepared = False
@@ -128,12 +128,6 @@ class OkNteExpander(UserExpander[OkNteConfig]):
                     raise ValueError("所选计划不是 OkNte 计划表")
                 self.plan_locks.append((plan, await plan.lock_s()))
 
-        self.game_manager = None
-        if script_config.Game.Enabled and (
-            script_config.Game.LaunchBeforeTask or script_config.Game.CloseOnFinish
-        ):
-            self.game_manager = ClientProcess()
-
         script_config_path = script_config.Script.ConfigPath
         if script_config_path is None:
             raise ValueError("ConfigPath未配置，请检查路径设置")
@@ -175,15 +169,18 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         self._prepared = True
 
     def build_worker(
-        self, user: TaskUserItem, config: OkNteUserConfig | None
+        self, user: TaskUserItem, config: OkNteUserConfig | None, *, device=None
     ) -> ModeWorker:
         mode = self.task_info.mode
         if mode == TaskMode.AUTO_PROXY:
-            return AutoProxyTask(self, user, config)
+            # 执行账号时才加载 OCR 和原生窗口依赖，插件导入不提前初始化它们。
+            from .auto_proxy import AutoProxyTask
+
+            return AutoProxyTask(self, user, config, device=device)
         if mode == TaskMode.SCRIPT_CONFIG:
-            return ScriptConfigTask(self, user, config)
+            return ScriptConfigTask(self, user, config, device=device)
         if mode == TaskMode.SCRIPT_VIEW:
-            return ScriptViewTask(self, user, config)
+            return ScriptViewTask(self, user, config, device=device)
         raise ValueError(f"不支持的任务模式: {mode}")
 
     async def spawn(self, child: ModeWorker) -> None:
@@ -192,10 +189,11 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         try:
             await super().spawn(child)
         finally:
-            if isinstance(child, AutoProxyTask):
+            if self.task_info.mode == TaskMode.AUTO_PROXY:
                 self._proxy_tasks[child.user_info.uid] = child
-        if isinstance(child, AutoProxyTask) and not await self._confirm_script_stopped(
-            self.script_config
+        if (
+            self.task_info.mode == TaskMode.AUTO_PROXY
+            and not await self._confirm_script_stopped(self.script_config)
         ):
             self._config_handoff_blocked = True
             message = "无法确认旧 OK-NTE 进程已退出，已停止处理后续账号"
@@ -417,7 +415,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
             logger.opt(exception=True).warning(f"推送代理结果时出现异常: {exc}")
             await Publisher.send(
                 id=self.task_info.task_id,
-                type=protocol.TASK_NOTICE,
+                type="task.notice",
                 data=WSTaskNoticeData(
                     sourceScriptType="OkNte",
                     level="error",

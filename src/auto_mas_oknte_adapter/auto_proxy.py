@@ -35,7 +35,6 @@ from auto_mas_core.host.core_history import aggregate_data
 from auto_mas_core.host.core_notify_task_content import (
     build_script_statistics_payload as build_script_statistics_payload,
 )
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_notification import LocalNotice
 from auto_mas_core.host.models_schema import (
     HistoryAggregationItem,
@@ -550,10 +549,27 @@ def _analyze_oknte_daily_log(
 class AutoProxyTask(AutoProxyWorker):
     """OK-NTE 自动代理：拼 `-t N -e` 启动参数并监控日志"""
 
-    def __init__(self, expander, user: TaskUserItem, config: OkNteUserConfig | None):
-        super().__init__(expander, user, config)
+    def __init__(
+        self,
+        expander,
+        user: TaskUserItem,
+        config: OkNteUserConfig | None,
+        *,
+        device=None,
+    ):
+        assert isinstance(config, OkNteUserConfig)
+        super().__init__(expander, user, config, device=device)
         self.script_config: OkNteConfig = expander.script_config
-        self.game_manager: ClientProcess | None = expander.game_manager
+        self.game_manager: ClientProcess | None = (
+            ClientProcess(device=device)
+            if self.script_config.Game.Enabled
+            and (self.script_config.Game.Type != "Client" or device is not None)
+            and (
+                self.script_config.Game.LaunchBeforeTask
+                or self.script_config.Game.CloseOnFinish
+            )
+            else None
+        )
         self._launched_client: tuple[Path, float] | None = None
         self.push_log: list[tuple] = []
         self.push_log_mode: str = "汇总"
@@ -573,7 +589,6 @@ class AutoProxyTask(AutoProxyWorker):
 
         self.cur_user_item: TaskUserItem = user
         self.cur_user_uid = uuid.UUID(user.info.user_id)
-        assert isinstance(config, OkNteUserConfig)
         self.cur_user_config: OkNteUserConfig = config
         # 来源负责基线，面板独立保存，只在开启时覆盖。
         self.config_base, self.native_base = resolve_config_base(
@@ -650,7 +665,10 @@ class AutoProxyTask(AutoProxyWorker):
             and self.script_config.Game.Type == "Client"
             and self.script_config.Game.LaunchBeforeTask
         ):
-            if client_executable_path(self.script_config) is None:
+            if (
+                self.device is None
+                or client_executable_path(self.user_config, device=self.device) is None
+            ):
                 return "请绑定异环客户端，确认游戏可执行文件路径"
             if self._resolve_launcher_path(use_script_fallback=False) is None:
                 return "请设置异环启动器路径"
@@ -892,7 +910,9 @@ class AutoProxyTask(AutoProxyWorker):
         if not self.native_base:
             base_dir = self._ensure_oknte_mas_config_dir()
 
-        def _find_case_insensitive(directory: Path | None, filename: str) -> Path | None:
+        def _find_case_insensitive(
+            directory: Path | None, filename: str
+        ) -> Path | None:
             if directory is None or not directory.is_dir():
                 return None
             target_key = filename.casefold()
@@ -949,7 +969,9 @@ class AutoProxyTask(AutoProxyWorker):
                     fallback_source = (
                         native_source
                         if self.native_base
-                        else (_find_case_insensitive(base_dir, live.name) or native_source)
+                        else (
+                            _find_case_insensitive(base_dir, live.name) or native_source
+                        )
                     )
                     safe_src = safe_config_file_path(
                         fallback_source.parent, fallback_source.name
@@ -1076,9 +1098,12 @@ class AutoProxyTask(AutoProxyWorker):
         <安装根>\\Client\\... 反推 <安装根>\\NTELauncher\\<启动器>。都没有时
         回退 ok-nte 自己的 LauncherTask.json（其注册表回退由 ok-nte 维护）。
         """
-        game_path = client_launcher_path(self.script_config) or client_executable_path(
-            self.script_config
-        )
+        # 只有宿主解析 @parent 后传入的句柄才能代表父客户端。
+        if self.device is None:
+            return None
+        game_path = client_launcher_path(
+            self.user_config, device=self.device
+        ) or client_executable_path(self.user_config, device=self.device)
         if game_path is not None and game_path.is_file():
             if (
                 game_path.suffix.casefold() == ".exe"
@@ -1105,9 +1130,11 @@ class AutoProxyTask(AutoProxyWorker):
         game_type = self.script_config.Game.Type
         await self._push_dispatch_log("正在准备由 MAS 启动游戏...")
 
+        if game_type == "Client" and self.device is None:
+            raise RuntimeError("请绑定异环客户端，确认游戏可执行文件路径")
         if self.game_manager is not None and game_type == "Client":
             self._launched_client = None
-            client_path = client_executable_path(self.script_config)
+            client_path = client_executable_path(self.user_config, device=self.device)
             if client_path is None:
                 raise RuntimeError("请绑定异环客户端，确认游戏可执行文件路径")
             client_exe = str(client_path)
@@ -1279,7 +1306,7 @@ class AutoProxyTask(AutoProxyWorker):
         await self.cur_user_log.set_state(status=error_detail, content=[error_detail])
         await Publisher.send(
             id=self.task_info.task_id,
-            type=protocol.TASK_NOTICE,
+            type="task.notice",
             data=WSTaskNoticeData(level="error", message=error_detail),
         )
 
@@ -1311,7 +1338,7 @@ class AutoProxyTask(AutoProxyWorker):
     async def send_notice(self, *, level: str, message: str) -> None:
         await Publisher.send(
             id=self.task_info.task_id,
-            type=protocol.TASK_NOTICE,
+            type="task.notice",
             data=WSTaskNoticeData(
                 sourceScriptType="OkNte", level=level, message=message
             ),
@@ -1342,7 +1369,9 @@ class AutoProxyTask(AutoProxyWorker):
                 if logs:
                     await logs[-1][1].append_content(message + "\n")
 
-    async def _detect_game_maintenance(self, detect, *, detect_in_desktop=None) -> str | None:
+    async def _detect_game_maintenance(
+        self, detect, *, detect_in_desktop=None
+    ) -> str | None:
         if detect_in_desktop is not None:
             try:
                 async with asyncio.timeout(self._MAINTENANCE_DETECT_TIMEOUT_SECONDS):
@@ -1496,7 +1525,7 @@ class AutoProxyTask(AutoProxyWorker):
                     await self.cur_user_log.set_state(content=[f"游戏启动失败: {e}"])
                     await Publisher.send(
                         id=self.task_info.task_id,
-                        type=protocol.TASK_NOTICE,
+                        type="task.notice",
                         data=WSTaskNoticeData(
                             level="error", message=f"游戏启动失败: {e}"
                         ),
@@ -1878,10 +1907,7 @@ class AutoProxyTask(AutoProxyWorker):
                         "success"
                         if log_item.status == "Success!"
                         else "skipped"
-                        if (
-                            log_item is self.cur_user_log
-                            and self.maintenance_skipped
-                        )
+                        if (log_item is self.cur_user_log and self.maintenance_skipped)
                         else "cancelled"
                         if was_cancelled
                         else "error"
@@ -1921,11 +1947,7 @@ class AutoProxyTask(AutoProxyWorker):
             )
             # 维护跳过不是失败，统计标题用中性符号而非失败标记
             success_symbol = (
-                "√"
-                if self.run_complete
-                else "-"
-                if self.maintenance_skipped
-                else "X"
+                "√" if self.run_complete else "-" if self.maintenance_skipped else "X"
             )
 
             try:
@@ -1942,7 +1964,7 @@ class AutoProxyTask(AutoProxyWorker):
                 logger.opt(exception=True).warning(f"推送通知时出现异常: {e}")
                 await Publisher.send(
                     id=self.task_info.task_id,
-                    type=protocol.TASK_NOTICE,
+                    type="task.notice",
                     data=WSTaskNoticeData(
                         level="error", message=f"推送通知时出现异常: {e}"
                     ),
@@ -1995,7 +2017,7 @@ class AutoProxyTask(AutoProxyWorker):
             self.wait_event.set()
         await Publisher.send(
             id=self.task_info.task_id,
-            type=protocol.TASK_NOTICE,
+            type="task.notice",
             data=WSTaskNoticeData(
                 level="error", message=f"OK-NTE 自动代理任务出现异常: {e}"
             ),
@@ -2192,17 +2214,13 @@ class AutoProxyTask(AutoProxyWorker):
                 for key in pipeline.matched_keys:
                     point(self, "special", state="matched", key=key)
                 for entry in entries:
-                    self.push_log.append(
-                        (entry.log_type, entry.text, entry.timestamp)
-                    )
+                    self.push_log.append((entry.log_type, entry.text, entry.timestamp))
             except Exception:
                 self._log_failed = True
                 logger.opt(exception=True).warning("节点采集或交付失败")
 
         if self._log_failed:
             try:
-                self.push_log.append(
-                    (LOG_TYPE_NORMAL, "⚠️ 节点采集失败", time.time())
-                )
+                self.push_log.append((LOG_TYPE_NORMAL, "⚠️ 节点采集失败", time.time()))
             except Exception:
                 logger.opt(exception=True).warning("节点采集失败提示无法交付")
