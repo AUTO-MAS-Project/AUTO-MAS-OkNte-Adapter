@@ -21,7 +21,7 @@ from copy import deepcopy
 from pathlib import Path as NativePath
 from typing import Annotated, Any, ClassVar, Literal
 
-from auto_mas_core import DesktopSessionRunFields, GameBinding, ScriptEntry
+from auto_mas_core import DesktopSessionRunFields, ScriptEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -46,6 +46,7 @@ from auto_mas_core.host.models_config_shared import (
 from auto_mas_core.host.utils import get_logger
 from pydantic import Field
 
+from ..client_binding import ClientBinding
 from .user import OkNteUserConfig
 
 
@@ -135,13 +136,13 @@ class OkNteConfig(ScriptEntry):
     """OK-NTE 配置（ok-script 线）"""
 
     game: Annotated[
-        GameBinding,
+        ClientBinding,
         ui(
             visibility=lambda entry: (
                 UiVisibility.SHOW if entry.Game.Enabled else UiVisibility.HIDE
             )
         ),
-    ] = Field(default_factory=GameBinding)
+    ] = Field(default_factory=ClientBinding)
 
     related_config: ClassVar = {}
 

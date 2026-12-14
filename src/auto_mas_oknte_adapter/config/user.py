@@ -21,7 +21,7 @@ import json
 from typing import Annotated, Any, ClassVar, Literal
 from uuid import UUID
 
-from auto_mas_core import AccountGameBinding, UserEntry
+from auto_mas_core import UserEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -47,6 +47,7 @@ from auto_mas_core.host.models_config_shared import (
 from auto_mas_core.host.utils import constants as _utils_constants
 from pydantic import Field
 
+from ..client_binding import AccountClientBinding
 from .plan import OkNtePlanConfig
 
 
@@ -95,8 +96,8 @@ class OkNteUserConfig(UserEntry):
     """OK-NTE 账号配置（ok-script 线）"""
 
     game: Annotated[
-        AccountGameBinding, ui(visibility=lambda entry: entry._game_visibility())
-    ] = Field(default_factory=AccountGameBinding)
+        AccountClientBinding, ui(visibility=lambda entry: entry._game_visibility())
+    ] = Field(default_factory=AccountClientBinding)
 
     def _game_visibility(self) -> UiVisibility:
         script = self.parent.parent if self.parent is not None else None

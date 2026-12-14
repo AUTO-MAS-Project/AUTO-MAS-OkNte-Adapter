@@ -36,7 +36,6 @@ from auto_mas_core.host.models_notification_report import (
 )
 from auto_mas_core.host.models_schema import WSTaskNoticeData
 from auto_mas_core.host.models_task import TaskUserItem
-from auto_mas_core.host.task_client import ClientProcess
 from auto_mas_core.host.task_proxy_helpers import (
     user_uses_native_base,
     user_uses_quick_config,
@@ -73,7 +72,6 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         self.begin_time = ""
         self.temp_path: Path | None = None
         self.script_config_path: Path | None = None
-        self.game_manager: ClientProcess | None = None
         self.had_original_script_config = False
         self._prepared = False
         self._snapshot_prepared = False
@@ -129,12 +127,6 @@ class OkNteExpander(UserExpander[OkNteConfig]):
                 if not isinstance(plan, OkNtePlanConfig):
                     raise ValueError("所选计划不是 OkNte 计划表")
                 self.plan_locks.append((plan, await plan.lock_s()))
-
-        self.game_manager = None
-        if script_config.Game.Enabled and (
-            script_config.Game.LaunchBeforeTask or script_config.Game.CloseOnFinish
-        ):
-            self.game_manager = ClientProcess(device=self.device)
 
         script_config_path = script_config.Script.ConfigPath
         if script_config_path is None:
