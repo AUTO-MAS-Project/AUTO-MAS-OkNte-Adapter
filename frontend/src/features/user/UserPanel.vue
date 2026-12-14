@@ -44,8 +44,8 @@ const taskNames = [
   'CoffeeTask', 'FountainTask', 'FurnitureTask', 'CinemaDateTask',
 ]
 
-const quickConfig = computed(() => config.value.Info?.IfQuickConfig !== false)
-const planMode = computed(() => String(config.value.Info?.PlanMode ?? 'Fixed'))
+const quickConfig = computed(() => config.value.info?.if_quick_config !== false)
+const planMode = computed(() => String(config.value.info?.plan_mode ?? 'Fixed'))
 const planBound = computed(() => planMode.value !== 'Fixed')
 const hasChanges = computed(() => Object.keys(changes.value).length > 0)
 const taskOptions = computed(() =>
@@ -182,7 +182,7 @@ function savePlanMode(value: unknown) {
   return run(async () => {
     ownHostSaves++
     try {
-      const saved = await panel.saveConfig([{ group: 'Info', field: 'PlanMode', value: next }], 'commit')
+      const saved = await panel.saveConfig([{ group: 'info', field: 'plan_mode', value: next }], 'commit')
       if (!saved.ok) throw new Error(saved.message || t('common.saveFailed'))
     } finally {
       ownHostSaves--
@@ -304,7 +304,7 @@ watch(() => panel.nativeSessionActive?.value, (active, previous) => {
   if (previous && !active && quickConfig.value && !panel.locked.value) void refreshConfigs(!draftHydrated)
 })
 
-watch(() => config.value.Info?.Base, (next, previous) => {
+watch(() => config.value.info?.mode, (next, previous) => {
   if (previous !== undefined && next !== previous && quickConfig.value && !panel.locked.value) {
     void load()
   }
@@ -367,12 +367,12 @@ onMounted(() => {
       <a-row :gutter="24" align="middle">
         <a-col :xs="24" :md="12">
           <a-form-item
-            :validate-status="fieldError('Info', 'PlanMode') ? 'error' : undefined"
-            :help="fieldError('Info', 'PlanMode') || plansError || undefined"
+            :validate-status="fieldError('info', 'plan_mode') ? 'error' : undefined"
+            :help="fieldError('info', 'plan_mode') || plansError || undefined"
           >
             <template #label>
               <FieldLabelWithHint
-                :text="t('config.Info.PlanMode')"
+                :text="t('config.info.plan_mode')"
                 :hint="t('user.planHint')"
                 variant="form"
               />
@@ -386,7 +386,7 @@ onMounted(() => {
               @change="savePlanMode"
             >
               <a-select-option value="Fixed">
-                {{ t('config.Info.PlanMode.options.Fixed') }}
+                {{ t('config.info.plan_mode.options.Fixed') }}
               </a-select-option>
               <a-select-option v-for="plan in plans" :key="plan.value" :value="plan.value">
                 {{ plan.label }}

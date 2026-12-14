@@ -131,7 +131,7 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
         messages, _ = await manager.get_messages(locale)
         namespace = messages["plugins"][NAME]
         assert namespace["panel"]["user"]["task"]
-        assert namespace["config"]["Info"]["Base"]["options"].keys() == {
+        assert namespace["config"]["info"]["mode"]["options"].keys() == {
             "shared",
             "independent",
             "native",
@@ -193,9 +193,10 @@ async def test_three_editor_blocks_and_restore_targets(editor):
     user_ui = config_editor_context(user)
     assert user_ui.blocks is None
     assert user_ui.frontendSurfaces == {"user": user_mount}
-    assert any(
-        hint["field"] == "edit_native" and hint["editable"]
-        for hint in user._get_ui_hints()["action"]
+    assert "ScriptConfig" in user.info.supported_modes
+    assert all(
+        hint["field"] != "edit_native"
+        for hint in user._get_ui_hints().get("action", [])
     )
     plan_ui = config_editor_context(plan)
     assert plan_ui.blocks is None
@@ -431,7 +432,7 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev2"
+        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev3"
         required = {
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.js" for page in PAGES),

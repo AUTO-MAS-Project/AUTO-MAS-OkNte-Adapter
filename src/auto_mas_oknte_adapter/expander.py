@@ -84,7 +84,7 @@ class OkNteExpander(UserExpander[OkNteConfig]):
         return super().can_run_user(entry) and (
             self.task_info.mode != TaskMode.AUTO_PROXY
             or not isinstance(entry, OkNteUserConfig)
-            or entry.Info.RemainedDay != 0
+            or entry.info.remained_day != 0
         )
 
     async def check(self) -> str | None:
@@ -119,9 +119,9 @@ class OkNteExpander(UserExpander[OkNteConfig]):
                 if (
                     isinstance(entry, OkNteUserConfig)
                     and self.can_run_user(entry)
-                    and entry.Info.PlanMode != "Fixed"
+                    and entry.info.plan_mode != "Fixed"
                 ):
-                    plan_ids.add(entry.Info.PlanMode)
+                    plan_ids.add(entry.info.plan_mode)
             for plan_id in plan_ids:
                 plan = Config.PlanConfig[plan_id]
                 if not isinstance(plan, OkNtePlanConfig):

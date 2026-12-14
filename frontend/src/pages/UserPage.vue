@@ -15,17 +15,17 @@ const props = defineProps<{ panel: PluginPanelContext }>()
 const panel = usePanel(props.panel)
 const t = (key: string) => translateEditorLabel(panel, key)
 const accountFields = computed<BasicInfoExtraField[]>(() => [
-  { field: 'Id', hint: t('user.idHint'), placeholder: t('user.idPlaceholder'), grid: { xs: 24, md: 8, startRow: true } },
-  { field: 'Password', type: 'password', hint: t('user.passwordHint'), placeholder: t('user.passwordPlaceholder'), grid: { xs: 24, md: 8 } },
-  { field: 'Resource', type: 'select', hint: t('user.resourceHint'), placeholder: t('user.resourcePlaceholder'),
-    grid: { xs: 24, md: 8 }, options: [{ value: '官服', label: t('config.Info.Resource.options.官服') }] },
+  { field: 'id', hint: t('user.idHint'), placeholder: t('user.idPlaceholder'), grid: { xs: 24, md: 8, startRow: true } },
+  { field: 'password', type: 'password', hint: t('user.passwordHint'), placeholder: t('user.passwordPlaceholder'), grid: { xs: 24, md: 8 } },
+  { field: 'server', type: 'select', hint: t('user.resourceHint'), placeholder: t('user.resourcePlaceholder'),
+    grid: { xs: 24, md: 8 }, options: [{ value: '官服', label: t('config.info.server.options.官服') }] },
 ])
 const sources = computed(() => ([
   { value: 'shared', icon: 'file' },
   { value: 'independent', icon: 'database' },
   { value: 'native', icon: 'setting' },
 ] as const).map(({ value, icon }) => ({
-  value, icon, title: t('config.Info.Base.options.' + value), description: t('user.source.' + value),
+  value, icon, title: t('config.info.mode.options.' + value), description: t('user.source.' + value),
 })))
 </script>
 
@@ -35,8 +35,8 @@ const sources = computed(() => ([
     <ConfigSourceBlock
       :panel="panel"
       :options="sources"
-      :base-binding="{ group: 'Info', field: 'Base' }"
-      :quick-config-binding="{ group: 'Info', field: 'IfQuickConfig' }"
+      :base-binding="{ group: 'info', field: 'mode' }"
+      :quick-config-binding="{ group: 'info', field: 'if_quick_config' }"
     />
     <UserPanel :panel="panel" />
     <ScriptHooksBlock :panel="panel" />

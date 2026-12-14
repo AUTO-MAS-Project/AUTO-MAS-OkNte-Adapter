@@ -594,7 +594,7 @@ class AutoProxyTask(AutoProxyWorker):
         self.config_base, self.native_base = resolve_config_base(
             self.cur_user_config, CONFIG_BASE_SHARED
         )
-        self.plan_active = self.cur_user_config.Info.PlanMode != "Fixed"
+        self.plan_active = self.cur_user_config.info.plan_mode != "Fixed"
         self.curdate = ""
         self.user_run_result_persisted = False
         self.daily_activity_required = True
@@ -634,7 +634,7 @@ class AutoProxyTask(AutoProxyWorker):
             return "请设置 OK-NTE 配置文件路径"
 
         if (
-            self.cur_user_config.Info.PlanMode != "Fixed"
+            self.cur_user_config.info.plan_mode != "Fixed"
             and self.script_config.Script.ConfigPathMode == "File"
         ):
             return "OK-NTE 计划需要文件夹配置模式，请选择日常配置所在文件夹"
@@ -651,7 +651,7 @@ class AutoProxyTask(AutoProxyWorker):
         ):
             await self._skip_before_run("今日代理次数已达上限, 跳过该账号")
             return None
-        if self.cur_user_config.Info.RemainedDay == 0:
+        if self.cur_user_config.info.remained_day == 0:
             await self._skip_before_run("账号剩余天数为 0, 跳过该账号")
             return None
 
@@ -762,8 +762,8 @@ class AutoProxyTask(AutoProxyWorker):
         # ok-nte 日志文本已是中文，无需前置翻译；open() 记录起始偏移，只采会话内新增。
         self._prepare_log_details(
             self._resolve_log_file_path(),
-            mode=self.cur_user_config.Notify.PushLogMode,
-            enabled=self.cur_user_config.Notify.PushLogMode != "关闭",
+            mode=self.cur_user_config.notify.push_log_mode,
+            enabled=self.cur_user_config.notify.push_log_mode != "关闭",
             rotated_name=f"{self.script_log_path.stem}.%Y-%m-%d{self.script_log_path.suffix}",
         )
 
@@ -989,7 +989,7 @@ class AutoProxyTask(AutoProxyWorker):
                 from .config import OkNtePlanKey
                 from .tools.plan import apply_plan
 
-                plan = Config.PlanConfig[self.cur_user_config.Info.PlanMode]
+                plan = Config.PlanConfig[self.cur_user_config.info.plan_mode]
                 if not isinstance(plan, OkNtePlanConfig):
                     raise ValueError("所选计划不是 OkNte 计划表")
                 plan_key = OkNtePlanKey.model_validate(plan.get_current_key())
@@ -1346,9 +1346,9 @@ class AutoProxyTask(AutoProxyWorker):
 
     async def run_user_scripts_before(self) -> None:
         self._user_scripts_started = True
-        if getattr(self.cur_user_config.Info, "IfScriptBeforeTask", False):
+        if getattr(self.cur_user_config.info, "if_script_before_task", False):
             await execute_script_task(
-                getattr(self.cur_user_config.Info, "ScriptBeforeTask", None),
+                getattr(self.cur_user_config.info, "script_before_task", None),
                 "脚本前任务",
             )
 
@@ -1356,10 +1356,10 @@ class AutoProxyTask(AutoProxyWorker):
         if not self._user_scripts_started:
             return
         self._user_scripts_started = False
-        if getattr(self.cur_user_config.Info, "IfScriptAfterTask", False):
+        if getattr(self.cur_user_config.info, "if_script_after_task", False):
             try:
                 await execute_script_task(
-                    getattr(self.cur_user_config.Info, "ScriptAfterTask", None),
+                    getattr(self.cur_user_config.info, "script_after_task", None),
                     "脚本后任务",
                 )
             except Exception as error:
@@ -1570,7 +1570,7 @@ class AutoProxyTask(AutoProxyWorker):
                 and self.script_config.Game.LaunchBeforeTask
                 and (self.game_manager is not None)
             ):
-                account_id = (self.cur_user_config.Info.Id or "").strip()
+                account_id = (self.cur_user_config.info.id or "").strip()
                 if not account_id:
                     await self._push_dispatch_log("未配置账号，跳过账号切换")
                 else:
@@ -1980,10 +1980,10 @@ class AutoProxyTask(AutoProxyWorker):
         if self.run_complete:
             if (
                 self.cur_user_config.Data.ProxyTimes == 0
-                and self.cur_user_config.Info.RemainedDay != -1
+                and self.cur_user_config.info.remained_day != -1
             ):
-                self.cur_user_config.Info.RemainedDay = (
-                    self.cur_user_config.Info.RemainedDay - 1
+                self.cur_user_config.info.remained_day = (
+                    self.cur_user_config.info.remained_day - 1
                 )
                 await self.cur_user_config.commit()
             self.cur_user_config.Data.ProxyTimes = (

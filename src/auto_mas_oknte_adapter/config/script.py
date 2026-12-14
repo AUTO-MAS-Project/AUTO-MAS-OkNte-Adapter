@@ -29,7 +29,6 @@ from auto_mas_core.host.config import (
     Virtual,
     collection,
     ui,
-    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.config_types import (
@@ -145,10 +144,6 @@ class OkNteConfig(ScriptEntry):
     ] = Field(default_factory=ClientBinding)
 
     related_config: ClassVar = {}
-
-    @ui_visibility("action.edit_native")
-    def _edit_native_visibility(self) -> UiVisibility:
-        return self.native_config_visibility()
 
     class GameFields(ConfigGroup):
         AccountSwitch: bool = Field(

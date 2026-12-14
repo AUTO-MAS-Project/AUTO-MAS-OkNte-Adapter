@@ -35,9 +35,15 @@ async def test_saved_user_data_migrates_to_users_without_losing_order(has_curren
     expected = {first: "legacy", shared: "current" if has_current else "old"}
     if has_current:
         expected[second] = "new"
-    assert {str(uid): user.Info.Name for uid, user in script.users.items()} == expected
+    assert {str(uid): user.info.name for uid, user in script.users.items()} == expected
     persisted = script.model_dump(context={"audience": "persist"})
     assert "UserData" not in persisted
+    for uid, account in script.users.items():
+        assert account.Info.Name == expected[str(uid)]
+        assert account.Info.PlanMode == account.info.plan_mode
+        saved = persisted["users"]["data"][str(uid)]
+        assert "Info" not in saved
+        assert saved["info"]["name"] == account.info.name
     assert set(persisted["users"]["data"]) == set(expected)
 
 
@@ -126,7 +132,9 @@ def test_desktop_actions_import_and_dispatch(monkeypatch):
         "oknte_start_game", {"launcher_path": "fake.exe"}
     ) == (1, None)
 
-    monkeypatch.setattr(launcher_start, "detect_game_maintenance_text", lambda: "维护通知")
+    monkeypatch.setattr(
+        launcher_start, "detect_game_maintenance_text", lambda: "维护通知"
+    )
     assert desktop_actions.run_action("oknte_detect_maintenance", {}) == (0, "维护通知")
 
     with pytest.raises(RuntimeError):
