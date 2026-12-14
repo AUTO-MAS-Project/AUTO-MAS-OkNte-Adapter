@@ -193,7 +193,10 @@ async def test_three_editor_blocks_and_restore_targets(editor):
     user_ui = config_editor_context(user)
     assert user_ui.blocks is None
     assert user_ui.frontendSurfaces == {"user": user_mount}
-    assert user_ui.nativeSession == "config"
+    assert any(
+        hint["field"] == "edit_native" and hint["editable"]
+        for hint in user._get_ui_hints()["action"]
+    )
     plan_ui = config_editor_context(plan)
     assert plan_ui.blocks is None
     assert plan_ui.frontendSurfaces == {"plan": plan_mount}
@@ -428,8 +431,7 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert not core_requirements[0].specifier.contains("5.10.0b1")
-        assert core_requirements[0].specifier.contains("5.10.0b2")
+        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev2"
         required = {
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.js" for page in PAGES),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
 import { translateEditorLabel } from '../shared/editorLabels'
@@ -8,6 +9,13 @@ const panel = usePanel(props.panel)
 const t = (key: string, params?: Record<string, string>) => translateEditorLabel(panel, key, params)
 const gameExe = String.raw`Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`
 const launcherExe = String.raw`NTELauncher\NTEGame.exe`
+const canEditNative = computed(() =>
+  panel.groups.value
+    .find(group => group.name === 'action')
+    ?.hints.some(
+      hint => 'field' in hint && hint.field === 'edit_native' && 'editable' in hint && hint.editable
+    )
+)
 </script>
 
 <template>
@@ -27,6 +35,15 @@ const launcherExe = String.raw`NTELauncher\NTEGame.exe`
       </template>
     </a-alert>
     <ScriptPanel :panel="panel" />
+    <div v-if="canEditNative">
+      <a-button
+        :disabled="panel.locked.value || panel.busy.value || panel.nativeSessionActive?.value"
+        :loading="panel.nativeSessionLoading?.value"
+        @click="panel.startNativeSession?.()"
+      >
+        {{ panel.t('core.edit.openConfigWindow', { script: 'OK-NTE' }) }}
+      </a-button>
+    </div>
   </div>
 </template>
 
