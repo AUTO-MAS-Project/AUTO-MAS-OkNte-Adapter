@@ -558,19 +558,12 @@ class AutoProxyTask(AutoProxyWorker):
         device=None,
     ):
         assert isinstance(config, OkNteUserConfig)
-        # 旧档未单独选目标时，沿用托管已取得的客户端，不能覆盖独立账号。
-        if (
-            device is None
-            and config.game.game_id == "-"
-            and expander.script_config.Game.Type == "Client"
-        ):
-            device = expander.device
         super().__init__(expander, user, config, device=device)
         self.script_config: OkNteConfig = expander.script_config
-        self.client_owner = config if config.game.game_id != "-" else self.script_config
         self.game_manager: ClientProcess | None = (
             ClientProcess(device=device)
             if self.script_config.Game.Enabled
+            and (self.script_config.Game.Type != "Client" or device is not None)
             and (
                 self.script_config.Game.LaunchBeforeTask
                 or self.script_config.Game.CloseOnFinish
@@ -674,7 +667,7 @@ class AutoProxyTask(AutoProxyWorker):
         ):
             if (
                 self.device is None
-                or client_executable_path(self.client_owner, device=self.device) is None
+                or client_executable_path(self.user_config, device=self.device) is None
             ):
                 return "请绑定异环客户端，确认游戏可执行文件路径"
             if self._resolve_launcher_path(use_script_fallback=False) is None:
@@ -1105,9 +1098,12 @@ class AutoProxyTask(AutoProxyWorker):
         <安装根>\\Client\\... 反推 <安装根>\\NTELauncher\\<启动器>。都没有时
         回退 ok-nte 自己的 LauncherTask.json（其注册表回退由 ok-nte 维护）。
         """
+        # 只有宿主解析 @parent 后传入的句柄才能代表父客户端。
+        if self.device is None:
+            return None
         game_path = client_launcher_path(
-            self.client_owner, device=self.device
-        ) or client_executable_path(self.client_owner, device=self.device)
+            self.user_config, device=self.device
+        ) or client_executable_path(self.user_config, device=self.device)
         if game_path is not None and game_path.is_file():
             if (
                 game_path.suffix.casefold() == ".exe"
@@ -1134,9 +1130,11 @@ class AutoProxyTask(AutoProxyWorker):
         game_type = self.script_config.Game.Type
         await self._push_dispatch_log("正在准备由 MAS 启动游戏...")
 
+        if game_type == "Client" and self.device is None:
+            raise RuntimeError("请绑定异环客户端，确认游戏可执行文件路径")
         if self.game_manager is not None and game_type == "Client":
             self._launched_client = None
-            client_path = client_executable_path(self.client_owner, device=self.device)
+            client_path = client_executable_path(self.user_config, device=self.device)
             if client_path is None:
                 raise RuntimeError("请绑定异环客户端，确认游戏可执行文件路径")
             client_exe = str(client_path)
