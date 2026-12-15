@@ -283,3 +283,20 @@ async def test_runtime_process_tracking_and_cleanup_resolve_dir_links(
         assert manager.target_process is body_proc
         assert manager._target_info is not None
         assert manager._target_info.exe == str(reported_exe)
+
+    # 纯负例：仅存在另一安装目录的同名进程时，绝不能命中。
+    only_other_proc = SimpleNamespace(
+        pid=22222,
+        as_dict=lambda *, attrs: {
+            "exe": str(other_exe),
+            "cmdline": ["ok-nte.exe"],
+            "create_time": 1005.0,
+        },
+    )
+    monkeypatch.setattr(
+        process_manager.psutil,
+        "process_iter",
+        lambda: [only_other_proc],
+    )
+    with pytest.raises(RuntimeError, match="未找到 OK-NTE 本体进程"):
+        await manager.search_runtime_process(timeout_seconds=0.05, min_create_time=1000.0)
