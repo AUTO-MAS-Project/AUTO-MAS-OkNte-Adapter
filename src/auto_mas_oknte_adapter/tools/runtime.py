@@ -160,30 +160,41 @@ class OkNteProcessManager(ProcessManager):
         """自动搜索本次安装的主进程；不改变父类显式目标搜索的契约。"""
 
         def scan() -> tuple[psutil.Process, float, str] | None:
-            executables = runtime_executables(self.root)
+            executable_sets = [
+                set(_path_variants(candidate))
+                for candidate in runtime_executables(self.root)
+            ]
+            target_names = {
+                path.name.casefold()
+                for variants in executable_sets
+                for path in variants
+            }
             candidates: list[tuple[int, float, int, psutil.Process, str]] = []
             for proc, info in iter_scoped_process_info(
                 ["exe", "cmdline", "create_time"]
             ):
                 executable = info["exe"]
-                if not executable or not info["cmdline"]:
+                created = info["create_time"]
+                if not executable or created is None or not info["cmdline"]:
+                    continue
+                if min_create_time is not None and created < min_create_time - 2:
                     continue
                 # 冻结包的 multiprocessing worker 与 GUI 共用 EXE，不能当作本体。
                 if "--multiprocessing-fork" in info["cmdline"]:
                     continue
                 exe = Path(executable)
-                created = info["create_time"]
+                if exe.name.casefold() not in target_names:
+                    continue
+                exe_variants = set(_path_variants(exe))
                 matched_index = next(
                     (
                         index
-                        for index, candidate in enumerate(executables)
-                        if _same_path(exe, candidate)
+                        for index, variants in enumerate(executable_sets)
+                        if exe_variants & variants
                     ),
                     None,
                 )
-                if matched_index is None or created is None:
-                    continue
-                if min_create_time is not None and created < min_create_time - 2:
+                if matched_index is None:
                     continue
                 candidates.append(
                     (matched_index, created, proc.pid, proc, executable)
