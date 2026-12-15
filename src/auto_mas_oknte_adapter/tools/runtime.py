@@ -52,6 +52,20 @@ def runtime_executables(root: Path) -> list[Path]:
     ]
 
 
+def _path_variants(path: Path) -> tuple[Path, ...]:
+    """同时保留原始路径与解析符号链接/Junction 后的路径，兼容链接安装目录。"""
+    try:
+        resolved = path.resolve(strict=False)
+    except OSError:
+        return (path,)
+    return (path,) if resolved == path else (path, resolved)
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    """按原始路径与解析后真实路径判断两个可执行文件路径是否指向同一目标。"""
+    return bool(set(_path_variants(left)) & set(_path_variants(right)))
+
+
 class OkNteProcessManager(ProcessManager):
     """只在当前安装内识别本体；兼容旧自动路径，保留自定义追踪条件。"""
 
@@ -70,7 +84,7 @@ class OkNteProcessManager(ProcessManager):
         defaults = runtime_executables(self.root)
         if (
             (not name or name in {"pythonw.exe", "ok-nte.exe"})
-            and (not exe or Path(exe) in defaults)
+            and (not exe or any(_same_path(Path(exe), item) for item in defaults))
             and not cmdline
         ):
             return None
@@ -92,7 +106,7 @@ class OkNteProcessManager(ProcessManager):
         track = require_runtime or self.config.Script.IfTrackProcess
         custom = self._custom_target() if track and use_custom_target else None
         launcher = (
-            Path(program) == self.root / "ok-nte.exe"
+            _same_path(Path(program), self.root / "ok-nte.exe")
             and runtime_dir(self.root) != self.root
         )
         if not track or not launcher:
@@ -159,12 +173,20 @@ class OkNteProcessManager(ProcessManager):
                     continue
                 exe = Path(executable)
                 created = info["create_time"]
-                if exe not in executables or created is None:
+                matched_index = next(
+                    (
+                        index
+                        for index, candidate in enumerate(executables)
+                        if _same_path(exe, candidate)
+                    ),
+                    None,
+                )
+                if matched_index is None or created is None:
                     continue
                 if min_create_time is not None and created < min_create_time - 2:
                     continue
                 candidates.append(
-                    (executables.index(exe), created, proc.pid, proc, executable)
+                    (matched_index, created, proc.pid, proc, executable)
                 )
             if not candidates:
                 return None
@@ -210,12 +232,14 @@ class OkNteProcessManager(ProcessManager):
         script_path = self.config.Script.ScriptPath
         if script_path is None:
             raise ValueError("ScriptPath未配置，请检查路径设置")
-        paths = [script_path]
-        paths.extend(runtime_executables(self.root))
+        raw_paths = [script_path, *runtime_executables(self.root)]
         track_exe = str(self.config.Script.TrackProcessExe or "").strip()
         if track_exe:
-            paths.append(Path(track_exe))
-        return list(dict.fromkeys(paths))
+            raw_paths.append(Path(track_exe))
+        expanded: list[Path] = []
+        for path in raw_paths:
+            expanded.extend(_path_variants(path))
+        return list(dict.fromkeys(expanded))
 
     async def confirm_stopped(self, *, all_sessions: bool = False) -> bool:
         """按路径确认启动器、本体和配置的追踪目标已退出。"""

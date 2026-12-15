@@ -1,5 +1,8 @@
 import asyncio
 import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -193,3 +196,90 @@ async def test_launcher_startup(
         assert manager.target_process is body
     assert expected_end <= elapsed <= expected_end + 1
     assert not (asyncio.all_tasks() - existing_tasks)
+
+
+def _create_dir_link(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+async def test_runtime_process_tracking_and_cleanup_resolve_dir_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """安装根目录或 data 目录为符号链接/Junction 时，追踪、默认目标判定与清理均应命中真实路径。"""
+
+    # 模拟 Scoop 两层目录链接：current -> 1.0.0，1.0.0/data -> persist/data
+    version_dir = tmp_path / "apps" / "ok-nte" / "1.0.0"
+    persist_data = tmp_path / "persist" / "ok-nte" / "data"
+    working_dir = persist_data / "apps" / "ok-nte" / "working"
+    working_dir.mkdir(parents=True)
+    version_dir.mkdir(parents=True)
+    (version_dir / "ok-nte.exe").touch()
+    real_body_exe = working_dir / "ok-nte.exe"
+    real_body_exe.touch()
+
+    _create_dir_link(version_dir / "data", persist_data)
+    current_link = tmp_path / "apps" / "ok-nte" / "current"
+    _create_dir_link(current_link, version_dir)
+
+    # 另一个独立安装目录的同名进程，绝不能被误匹配。
+    other_exe = tmp_path / "other" / "data" / "apps" / "ok-nte" / "working" / "ok-nte.exe"
+    other_exe.parent.mkdir(parents=True)
+    other_exe.touch()
+
+    manager = OkNteProcessManager(
+        OkNteConfig(
+            Info={"RootPath": current_link},
+            Script={
+                "ScriptPath": current_link / "ok-nte.exe",
+                "IfTrackProcess": True,
+                "TrackProcessExe": str(real_body_exe),
+            },
+        )
+    )
+
+    # TrackProcessExe 指向解析后的默认本体路径时，仍应视为默认自动目标。
+    assert manager._custom_target() is None
+
+    # cleanup_executables 应同时包含逻辑路径与解析后的真实路径，且无重复。
+    cleanup = manager.cleanup_executables()
+    assert len(cleanup) == len(set(cleanup))
+    assert (version_dir / "ok-nte.exe").resolve() in cleanup
+    assert runtime_executables(manager.root)[0] in cleanup
+    assert real_body_exe.resolve() in cleanup
+
+    # 无论是完全解析的 persist 路径，还是只解开 current 层的中间路径，都应立即识别本体进程。
+    intermediate_exe = version_dir / "data" / "apps" / "ok-nte" / "working" / "ok-nte.exe"
+    for reported_exe in (real_body_exe, intermediate_exe):
+        other_proc = SimpleNamespace(
+            pid=11111,
+            as_dict=lambda *, attrs: {
+                "exe": str(other_exe),
+                "cmdline": ["ok-nte.exe"],
+                "create_time": 1005.0,
+            },
+        )
+        body_proc = SimpleNamespace(
+            pid=os.getpid(),
+            as_dict=lambda *, attrs, path=str(reported_exe): {
+                "exe": path,
+                "cmdline": ["ok-nte.exe"],
+                "create_time": 1005.0,
+            },
+        )
+        monkeypatch.setattr(
+            process_manager.psutil,
+            "process_iter",
+            lambda procs=(other_proc, body_proc): list(procs),
+        )
+        await manager.search_runtime_process(timeout_seconds=1.0, min_create_time=1000.0)
+        assert manager.target_process is body_proc
+        assert manager._target_info is not None
+        assert manager._target_info.exe == str(reported_exe)
