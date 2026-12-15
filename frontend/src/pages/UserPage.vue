@@ -4,6 +4,7 @@ import {
   BasicInfoBlock,
   type BasicInfoExtraField,
   ConfigSourceBlock,
+  GameBindingBlock,
   NotifyBlock,
   ScriptHooksBlock,
 } from '@auto-mas/blocks'
@@ -32,6 +33,7 @@ const sources = computed(() => ([
 <template>
   <div class="oknte-page">
     <BasicInfoBlock :panel="panel" :extra-fields="accountFields" />
+    <GameBindingBlock :panel="panel" />
     <ConfigSourceBlock
       :panel="panel"
       :options="sources"

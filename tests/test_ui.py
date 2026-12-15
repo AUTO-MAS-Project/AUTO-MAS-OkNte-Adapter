@@ -28,7 +28,7 @@ MODULE = "auto_mas_oknte_adapter"
 SOURCE = Path(__file__).resolve().parents[1]
 PACKAGE = SOURCE / "src" / MODULE
 PAGES = {"script", "user", "plan"}
-LOCALES = ("zh-CN", "en-US", "ja-JP")
+LOCALES = ("zh-CN", "zh-TW", "en-US", "ja-JP", "de-DE", "sv-SE")
 
 
 def frontend_mount():
@@ -115,7 +115,7 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
         json.loads((PACKAGE / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
         for locale in LOCALES
     ]
-    assert catalogs[0].keys() == catalogs[1].keys() == catalogs[2].keys()
+    assert all(catalog.keys() == catalogs[0].keys() for catalog in catalogs[1:])
     for catalog in catalogs:
         assert all(
             key.startswith(f"plugins.{NAME}.")
@@ -123,7 +123,14 @@ async def test_i18n_catalogs_load_with_identical_nonempty_keys(tmp_path):
             and value.strip()
             for key, value in catalog.items()
         )
-    for filename in ("zh_CN.json", "en.json", "ja.json"):
+    for filename in (
+        "zh_CN.json",
+        "zh_TW.json",
+        "en.json",
+        "ja.json",
+        "de_DE.json",
+        "sv_SE.json",
+    ):
         (tmp_path / filename).write_text('{"core.test": "host"}', encoding="utf-8")
     manager = I18nManager(tmp_path)
     manager.set_package_roots({NAME: PACKAGE})
@@ -417,9 +424,30 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
         metadata_msg = message_from_bytes(archive.read(metadata))
         market_meta = parse_to_plugin_meta(metadata_msg)
         assert market_meta is not None
-        assert set(market_meta.info.display_name_i18n) == {"zh_CN", "zh_TW", "en", "ja", "de_DE", "sv_SE"}
-        assert set(market_meta.info.description_i18n) == {"zh_CN", "zh_TW", "en", "ja", "de_DE", "sv_SE"}
-        assert set(market_meta.info.tags_i18n) == {"zh_CN", "zh_TW", "en", "ja", "de_DE", "sv_SE"}
+        assert set(market_meta.info.display_name_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
+        assert set(market_meta.info.description_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
+        assert set(market_meta.info.tags_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
         record = parse_to_plugin_record(
             metadata_msg,
             import_name=MODULE,
