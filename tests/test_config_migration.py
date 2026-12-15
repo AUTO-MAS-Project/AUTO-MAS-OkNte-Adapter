@@ -108,26 +108,3 @@ async def test_plan_normalizes_legacy_days_container_with_explicit_override():
     assert plan.Monday.Key.Configs == {"DailyRoutineTask.json": {"A": 99}}
     assert plan.Day8.Key.Configs == {"DailyRoutineTask.json": {"B": 2}}
     assert plan.ALL.Key.Configs == {"DailyRoutineTask.json": {"C": 3}}
-
-
-def test_desktop_actions_import_and_dispatch(monkeypatch):
-    from auto_mas_oknte_adapter import desktop_actions
-    from auto_mas_oknte_adapter.tools import launcher_start
-
-    assert desktop_actions.PLUGIN_PATH
-
-    monkeypatch.setattr(launcher_start, "start_game_via_launcher", lambda **_: True)
-    assert desktop_actions.run_action(
-        "oknte_start_game", {"launcher_path": "fake.exe"}
-    ) == (0, None)
-
-    monkeypatch.setattr(launcher_start, "start_game_via_launcher", lambda **_: False)
-    assert desktop_actions.run_action(
-        "oknte_start_game", {"launcher_path": "fake.exe"}
-    ) == (1, None)
-
-    monkeypatch.setattr(launcher_start, "detect_game_maintenance_text", lambda: "维护通知")
-    assert desktop_actions.run_action("oknte_detect_maintenance", {}) == (0, "维护通知")
-
-    with pytest.raises(RuntimeError):
-        desktop_actions.run_action("oknte_unknown_action", {})

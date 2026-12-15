@@ -97,9 +97,7 @@ class OkNteProcessManager(ProcessManager):
         )
         if not track or not launcher:
             started = time.time()
-            await self.open_process(
-                program, *args, target_process=custom, retain_desktop_descendants=track
-            )
+            await self.open_process(program, *args, target_process=custom)
             if track and custom is None:
                 await self.search_runtime_process(min_create_time=started)
             return
@@ -108,7 +106,7 @@ class OkNteProcessManager(ProcessManager):
         sources = await asyncio.to_thread(open_launcher_logs, log_dir)
         started = time.monotonic()
         started_at = time.time()
-        await self.open_process(program, *args, retain_desktop_descendants=True)
+        await self.open_process(program, *args)
 
         async def search(timeout_seconds: float) -> None:
             if custom is not None:
@@ -138,9 +136,6 @@ class OkNteProcessManager(ProcessManager):
                 include_update_check=False,
             )
         except BaseException:
-            # 对齐父类显式目标启动失败时的分身进程收尾。
-            if custom is not None and self._desktop_process is not None:
-                await self.clear()
             raise
 
     async def search_runtime_process(

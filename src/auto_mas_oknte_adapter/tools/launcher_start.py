@@ -493,25 +493,6 @@ async def async_wait_autoplay_game(
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
     """async 版本：在后台线程轮询游戏窗口，避免阻塞事件循环。"""
-    from auto_mas_core.host.utils_common_process_session import desktop_process_target
-
-    if (desktop := desktop_process_target.get()) is not None:
-        from auto_mas_core.host.task_desktop_session_worker import run_desktop_action
-
-        from ..desktop_actions import PLUGIN_PATH
-
-        return await run_desktop_action(
-            desktop,
-            "oknte_wait_autoplay",
-            {
-                "launcher_path": str(launcher_path),
-                "client_path": str(client_path) if client_path else None,
-                "timeout": timeout,
-                "plugin_path": PLUGIN_PATH,
-            },
-            on_log,
-        )
-
     return await asyncio.to_thread(
         wait_autoplay_game,
         launcher_path,
@@ -823,24 +804,6 @@ async def async_start_game_via_launcher(
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
     """async 版本：在后台线程执行启动器交互，避免阻塞事件循环。"""
-    from auto_mas_core.host.utils_common_process_session import desktop_process_target
-
-    if (desktop := desktop_process_target.get()) is not None:
-        from auto_mas_core.host.task_desktop_session_worker import run_desktop_action
-
-        from ..desktop_actions import PLUGIN_PATH
-
-        return await run_desktop_action(
-            desktop,
-            "oknte_start_game",
-            {
-                "launcher_path": str(launcher_path),
-                "client_path": str(client_path) if client_path else None,
-                "plugin_path": PLUGIN_PATH,
-            },
-            on_log,
-        )
-
     stop_event = Event()
     worker = asyncio.create_task(
         asyncio.to_thread(

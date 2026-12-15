@@ -19,12 +19,13 @@ from __future__ import annotations
 
 from auto_mas_core import (
     Config,
-    DesktopSessionCheckReason,
+    ExecutionSessionCheckReason,
     ScriptAdapterPlugin,
     ScriptEntry,
     ScriptTypeDecl,
     TaskMode,
 )
+from auto_mas_core.adapters.script import ExecutionSessionCheckContext
 from fastapi import APIRouter
 
 from .api import router as oknte_router
@@ -41,11 +42,11 @@ router.include_router(
 )
 
 
-def desktop_session_check(
-    config: ScriptEntry, elevated: bool
-) -> DesktopSessionCheckReason | None:
-    """OK-NTE PC 客户端支持在桌面分身会话内运行。"""
-    _ = elevated
+def execution_session_check(
+    config: ScriptEntry, context: ExecutionSessionCheckContext
+) -> ExecutionSessionCheckReason | None:
+    """OK-NTE PC 客户端支持在非主执行会话内运行。"""
+    _ = context
     if not isinstance(config, OkNteConfig):
         return "unsupported_config"
     return None
@@ -67,7 +68,7 @@ class Plugin(ScriptAdapterPlugin):
             TaskMode.SCRIPT_VIEW,
         ),
         restore_pools=tuple(RESTORE_POOLS),
-        desktop_session_check=desktop_session_check,
+        execution_session_check=execution_session_check,
         activity_game="nte",
     )
 
