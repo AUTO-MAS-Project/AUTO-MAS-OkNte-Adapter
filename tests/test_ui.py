@@ -460,7 +460,7 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev3"
+        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev4"
         required = {
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.js" for page in PAGES),

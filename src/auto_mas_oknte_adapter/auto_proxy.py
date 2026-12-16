@@ -25,7 +25,6 @@ import uuid
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -77,7 +76,6 @@ from auto_mas_core.host.utils_common_process_manager import (
     wait_process_window_ready,
 )
 from auto_mas_core.host.utils_common_process_scope import detached_process_context
-from auto_mas_core.host.utils_common_process_session import desktop_process_target
 
 from . import push_log as _push_log
 from .config import OkNteConfig, OkNtePlanConfig, OkNteUserConfig
@@ -1476,20 +1474,6 @@ class AutoProxyTask(AutoProxyWorker):
 
     async def _run_attempts(self):
         await self._reset_daily_proxy_count()
-        detect_in_desktop = None
-        if (desktop := desktop_process_target.get()) is not None:
-            from auto_mas_core.host.task_desktop_session_worker import (
-                detect_desktop_maintenance,
-            )
-
-            from .desktop_actions import PLUGIN_PATH
-
-            detect_in_desktop = partial(
-                detect_desktop_maintenance,
-                desktop,
-                "oknte_detect_maintenance",
-                {"plugin_path": PLUGIN_PATH},
-            )
 
         await self.cur_user_item.set_state(status="运行")
         # 任务前脚本每账号一次，先于全部重试；后置脚本由收尾阶段成对执行
@@ -1556,9 +1540,7 @@ class AutoProxyTask(AutoProxyWorker):
             # 游戏窗口已就绪时先做画面维护检测（公告通道覆盖启动前，这里兜底
             # 「公告未覆盖但维护弹窗已出现」的场景）：命中即跳过当前账号；
             # 维护不会在重试间隔内结束，不再消耗剩余尝试次数
-            if await self.skip_on_game_maintenance(
-                detect_game_maintenance_text, detect_in_desktop=detect_in_desktop
-            ):
+            if await self.skip_on_game_maintenance(detect_game_maintenance_text):
                 break
 
             # 游戏启动成功后、下发脚本配置前，按「运行前强制切换账号」开关切号。
@@ -1651,7 +1633,6 @@ class AutoProxyTask(AutoProxyWorker):
                     self.watch_game_maintenance(
                         detect_game_maintenance_text,
                         self.wait_event,
-                        detect_in_desktop=detect_in_desktop,
                     )
                 )
                 try:
