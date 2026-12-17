@@ -17,6 +17,7 @@ from app.models.config import PluginRecord, PluginRegistryCollection
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
+from app.plugin.runtime.icon import read_package_icon
 from app.plugin.runtime.metadata import parse_to_plugin_meta, parse_to_plugin_record
 from app.plugin.types import PluginState
 from fastapi import FastAPI
@@ -407,7 +408,7 @@ async def test_panel_returns_partial_save_details(editor, monkeypatch, tmp_path)
     assert "simulated file write failure" in detail["message"]
 
 
-def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
+def test_wheel_contains_ui_locales_and_icon(monkeypatch, tmp_path):
     from setuptools.build_meta import build_wheel
 
     checkout = tmp_path / "sources"
@@ -462,20 +463,28 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
         assert len(core_requirements) == 1
         assert str(core_requirements[0].specifier) == "==5.10.0b2.dev5"
         required = {
+            f"{MODULE}/auto_mas_icon.png",
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.js" for page in PAGES),
             *(f"{MODULE}/ui/{page}.css" for page in PAGES),
             *(f"{MODULE}/i18n/{locale}.json" for locale in LOCALES),
         }
         assets = {
-            path.relative_to(PACKAGE.parent).as_posix()
-            for folder in ("ui", "i18n")
-            for path in (PACKAGE / folder).rglob("*")
-            if path.is_file()
+            f"{MODULE}/auto_mas_icon.png",
+            *(
+                path.relative_to(PACKAGE.parent).as_posix()
+                for folder in ("ui", "i18n")
+                for path in (PACKAGE / folder).rglob("*")
+                if path.is_file()
+            ),
         }
         assert required <= assets <= set(archive.namelist())
         for asset in assets:
             assert archive.read(asset) == (PACKAGE.parent / asset).read_bytes()
+
+        installed = tmp_path / "installed"
+        archive.extract(f"{MODULE}/auto_mas_icon.png", installed)
+        assert read_package_icon(installed / MODULE) is not None
 
 
 @pytest.mark.asyncio

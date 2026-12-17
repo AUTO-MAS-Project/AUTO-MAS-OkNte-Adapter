@@ -189,6 +189,7 @@ DAILY_ROUTINE_TASK_FILE = "DailyRoutineTask.json"
 DAILY_ROUTINE_CONFIGS_FILE = "DailyRoutineTaskConfigs.json"
 LEGACY_DAILY_TASK_FILE = "DailyTask.json"
 PLUGIN_CONFIG_GROUP = "插件配置"
+UNCLASSIFIED_CONFIG_GROUP = "未归类配置"
 
 PILGRIMAGE_DESCRIPTIONS = {
     "目标": "按清单顺序循环，末项后回到首项；重复选择表示重复挑战同一目标。",
@@ -1013,7 +1014,7 @@ def build_fields_for_config(
 def get_all_config_info(catalog: Any = None) -> list[dict[str, Any]]:
     """获取所有配置文件的元信息（用于前端列表展示）。
 
-    传入 PluginConfigCatalog 时，会在末尾追加「插件配置」大类条目。
+    传入 PluginConfigCatalog 时，会在末尾依次追加「插件配置」与「未归类配置」分组条目。
     """
     result = []
     builtin_keys: set[str] = set()
@@ -1045,6 +1046,8 @@ def get_all_config_info(catalog: Any = None) -> list[dict[str, Any]]:
             )
 
     if catalog is not None:
+        plugin_items: list[dict[str, Any]] = []
+        unclassified_items: list[dict[str, Any]] = []
         for entry in getattr(catalog, "entries", ()):
             if entry.filename.casefold() in builtin_keys:
                 continue
@@ -1053,15 +1056,26 @@ def get_all_config_info(catalog: Any = None) -> list[dict[str, Any]]:
                 len(getattr(entry, "default_config", {}) or {}),
                 1,
             )
-            result.append(
-                {
-                    "filename": entry.filename,
-                    "displayName": entry.display_name,
-                    "group": PLUGIN_CONFIG_GROUP,
-                    "taskIndex": None,
-                    "fieldCount": field_count,
-                    "editable": bool(getattr(entry, "editable", True)),
-                    "source": entry.to_source_dict(),
-                }
+            source = entry.to_source_dict()
+            is_unclassified = source.get("kind") == "unclassified"
+            group = getattr(entry, "group", None) or (
+                UNCLASSIFIED_CONFIG_GROUP if is_unclassified else PLUGIN_CONFIG_GROUP
             )
+            if is_unclassified and group == PLUGIN_CONFIG_GROUP:
+                group = UNCLASSIFIED_CONFIG_GROUP
+            item = {
+                "filename": entry.filename,
+                "displayName": entry.display_name,
+                "group": group,
+                "taskIndex": None,
+                "fieldCount": field_count,
+                "editable": bool(getattr(entry, "editable", True)),
+                "source": source,
+            }
+            if group == UNCLASSIFIED_CONFIG_GROUP:
+                unclassified_items.append(item)
+            else:
+                plugin_items.append(item)
+        result.extend(plugin_items)
+        result.extend(unclassified_items)
     return result
