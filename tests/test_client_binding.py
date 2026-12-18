@@ -59,7 +59,7 @@ async def test_client_lookup_and_cleanup_share_the_device(tmp_path, monkeypatch)
     def handle(name):
         exe = tmp_path / name
         exe.touch()
-        info = SimpleNamespace(type="client", launch_path=exe)
+        info = SimpleNamespace(type="client", path=None, launch_path=exe)
         return SimpleNamespace(
             control=SimpleNamespace(config=SimpleNamespace(info=info))
         )
