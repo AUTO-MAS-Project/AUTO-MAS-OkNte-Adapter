@@ -416,9 +416,30 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
         metadata_msg = message_from_bytes(archive.read(metadata))
         market_meta = parse_to_plugin_meta(metadata_msg)
         assert market_meta is not None
-        assert set(market_meta.info.display_name_i18n) == {"zh_CN", "zh_TW", "en", "ja", "de_DE", "sv_SE"}
-        assert set(market_meta.info.description_i18n) == {"zh_CN", "zh_TW", "en", "ja", "de_DE", "sv_SE"}
-        assert set(market_meta.info.tags_i18n) == {"zh_CN", "zh_TW", "en", "ja", "de_DE", "sv_SE"}
+        assert set(market_meta.info.display_name_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
+        assert set(market_meta.info.description_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
+        assert set(market_meta.info.tags_i18n) == {
+            "zh_CN",
+            "zh_TW",
+            "en",
+            "ja",
+            "de_DE",
+            "sv_SE",
+        }
         record = parse_to_plugin_record(
             metadata_msg,
             import_name=MODULE,
