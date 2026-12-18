@@ -124,3 +124,53 @@ async def test_shell_cleanup(worker, region, monkeypatch):
         call(shell, kill_tree=False),
         call(window, kill_tree=False),
     ]
+
+
+@pytest.mark.parametrize("window_name", ["NTEGlobalGame.exe", "NTETWGame.exe"])
+def test_legacy_ntelauncher_dir_still_recognized(worker, tmp_path, window_name):
+    client = tmp_path / "Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe"
+    client.parent.mkdir(parents=True)
+    client.touch()
+    legacy = tmp_path / "NTELauncher" / window_name
+    legacy.parent.mkdir()
+    legacy.touch()
+    worker.device.control.config.info.path = client
+    assert worker._resolve_launcher_path(use_script_fallback=False) == legacy
+
+    config = tmp_path / "LauncherTask.json"
+    config.write_text(json.dumps({"Launcher Path": str(legacy)}), encoding="utf8")
+    assert _load_nte_launcher_path(config) == legacy
+
+
+async def test_same_path_direct_launch_does_not_kill_game_on_cleanup(
+    worker, tmp_path, monkeypatch
+):
+    client = tmp_path / "hd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe"
+    client.parent.mkdir(parents=True)
+    client.touch()
+    info = worker.device.control.config.info
+    info.path = client
+    info.launch_path = client
+    worker.script_config = SimpleNamespace(
+        Game=SimpleNamespace(Enabled=True, Type="Client")
+    )
+    worker.oknte_process_manager = SimpleNamespace(
+        kill=AsyncMock(),
+        cleanup_executables=Mock(return_value=[]),
+        confirm_stopped=AsyncMock(return_value=True),
+    )
+    worker._kill_oknte_process = AutoProxyTask._kill_oknte_process.__get__(worker)
+    worker._kill_launcher_process = AutoProxyTask._kill_launcher_process.__get__(worker)
+    kill = AsyncMock(return_value=True)
+    monkeypatch.setattr(auto_proxy.process, "kill_process", kill)
+
+    assert worker._resolve_launcher_path(use_script_fallback=False) is None
+    await AutoProxyTask.kill_managed_process(worker, kill_game=False)
+    kill.assert_not_awaited()
+
+    launcher = tmp_path / "NTELauncher/NTEGame.exe"
+    launcher.parent.mkdir()
+    launcher.touch()
+    assert worker._resolve_launcher_path(use_script_fallback=False) == launcher
+    await AutoProxyTask.kill_managed_process(worker, kill_game=False)
+    assert kill.await_args_list == [call(launcher, kill_tree=False)]

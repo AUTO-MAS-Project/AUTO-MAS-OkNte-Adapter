@@ -18,6 +18,7 @@
 import ast
 import asyncio
 import json
+import os
 import re
 import shutil
 import time
@@ -100,6 +101,7 @@ from .tools.backup_archive import (
 )
 from .tools.launcher_start import (
     AUTOPLAY_ARG,
+    LAUNCHER_EXES,
     LAUNCHER_PROFILES,
     async_start_game_via_launcher,
     async_wait_autoplay_game,
@@ -134,6 +136,14 @@ _GAME_EXIT_WAIT_SECONDS = 90
 _LAUNCHER_EXIT_WAIT_SECONDS = 15
 
 
+def _same_executable_path(first: Path, second: Path | None) -> bool:
+    if second is None:
+        return False
+    return os.path.normcase(os.path.abspath(str(first))) == os.path.normcase(
+        os.path.abspath(str(second))
+    )
+
+
 def _load_nte_launcher_path(config_path: Path) -> Path | None:
     launcher_config_path = (
         config_path / "LauncherTask.json" if config_path.is_dir() else config_path
@@ -146,7 +156,7 @@ def _load_nte_launcher_path(config_path: Path) -> Path | None:
     if not launcher_path.is_absolute():
         return None
     if is_launcher_shell(launcher_path) or any(
-        launcher_path.parent.name.casefold() == subdir.casefold()
+        launcher_path.parent.name.casefold() in (subdir.casefold(), "ntelauncher")
         and launcher_path.name.casefold() == window.casefold()
         for _, subdir, window in LAUNCHER_PROFILES
     ):
@@ -1092,14 +1102,19 @@ class AutoProxyTask(AutoProxyWorker):
     def _resolve_launcher_path(
         self, *, use_script_fallback: bool = True
     ) -> Path | None:
-        """优先使用绑定的启动器，再从 Client 或 hd/Client 目录推断安装根目录。"""
+        """优先使用绑定的独立启动器，再从 Client 或 hd/Client 目录推断安装根目录。"""
         if self.device is None:
             return None
         launcher_path = client_launcher_path(self.user_config, device=self.device)
-        if launcher_path is not None and launcher_path.is_file():
+        client_path = client_executable_path(self.user_config, device=self.device)
+        if (
+            launcher_path is not None
+            and launcher_path.is_file()
+            and not _same_executable_path(launcher_path, client_path)
+            and launcher_path.name.casefold() != _NTE_CLIENT_PROCESS.casefold()
+        ):
             return launcher_path
 
-        client_path = client_executable_path(self.user_config, device=self.device)
         if client_path is not None and client_path.is_file():
             for ancestor in client_path.parents:
                 if ancestor.name.casefold() != "client":
@@ -1107,6 +1122,10 @@ class AutoProxyTask(AutoProxyWorker):
                 for root in ancestor.parents[:2]:
                     for _, subdir, window in LAUNCHER_PROFILES:
                         candidate = root / subdir / window
+                        if candidate.is_file():
+                            return candidate
+                    for window in LAUNCHER_EXES:
+                        candidate = root / "NTELauncher" / window
                         if candidate.is_file():
                             return candidate
                     for shell, _, _ in LAUNCHER_PROFILES:
