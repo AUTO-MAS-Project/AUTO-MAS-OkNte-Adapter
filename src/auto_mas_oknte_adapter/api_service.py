@@ -92,6 +92,7 @@ def resolve_root_layout(root_path: Path) -> dict[str, str]:
         "configPathMode": "Folder",
     }
 
+
 _BUILTIN_EDITABLE_KEYS = {
     name.casefold() for names in CONFIG_GROUPS.values() for name in names
 }
@@ -261,11 +262,15 @@ def _sanitize_dict_patch(
             )
         elif isinstance(value, list):
             if protected_object:
-                raise ValueError(f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被替换为列表")
+                raise ValueError(
+                    f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被替换为列表"
+                )
             cleaned[key] = _sanitize_list_patch(value, existing_val)
         else:
             if protected_object:
-                raise ValueError(f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被标量覆盖")
+                raise ValueError(
+                    f"字段 {key} 包含受保护的内部状态或隐藏子项，不能被标量覆盖"
+                )
             cleaned[key] = deepcopy(value)
     return cleaned
 
@@ -454,13 +459,16 @@ def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:
             if key not in editable_keys:
                 raise ValueError(f"配置文件 {filename} 当前不可编辑或未获授权")
             if entry is not None and not entry.editable:
-                raise ValueError(f"配置文件 {filename} 当前处于只读或冲突状态，禁止保存")
+                raise ValueError(
+                    f"配置文件 {filename} 当前处于只读或冲突状态，禁止保存"
+                )
         else:
             if entry is not None and (
-                entry.status in {"conflict", "unavailable"}
-                or not entry.editable
+                entry.status in {"conflict", "unavailable"} or not entry.editable
             ):
-                raise ValueError(f"配置文件 {filename} 当前处于冲突或只读状态，禁止保存")
+                raise ValueError(
+                    f"配置文件 {filename} 当前处于冲突或只读状态，禁止保存"
+                )
 
         if key in unsafe_keys or key in corrupted_panel_keys:
             raise ValueError(f"配置文件 {filename} 已损坏或路径不受信任，禁止保存")
@@ -481,7 +489,9 @@ def save_configs(script_id: str, user_id: str, *, configs: dict) -> list[str]:
                     f"配置文件 {actual_name} 已损坏，已暂停保存以防覆盖原数据: {exc}"
                 ) from exc
         elif key in corrupted_native_keys:
-            raise ValueError(f"原生配置文件 {filename} 已损坏，已暂停保存以防掩盖原数据")
+            raise ValueError(
+                f"原生配置文件 {filename} 已损坏，已暂停保存以防掩盖原数据"
+            )
 
         hidden_meta = entry.fields if entry is not None else {}
         sanitized_patch = _sanitize_dict_patch(

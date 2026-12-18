@@ -7,24 +7,29 @@ from pathlib import Path
 import pytest
 
 project = Path(__file__).resolve().parents[1]
-source_setting = os.environ.get("AUTO_MAS_HOST_SOURCE")
-source = (
-    Path(source_setting).resolve()
-    if source_setting
-    else next(
-        (parent for parent in project.parents if (parent / "app/config").is_dir()), None
+# 工作流已通过 PYTHONPATH 提供匹配的宿主，直接测试安装后的插件。
+if os.environ.get("GITHUB_ACTIONS") != "true":
+    source_setting = os.environ.get("AUTO_MAS_HOST_SOURCE")
+    source = (
+        Path(source_setting).resolve()
+        if source_setting
+        else next(
+            (parent for parent in project.parents if (parent / "app/config").is_dir()),
+            None,
+        )
     )
-)
-if source is None or not (source / "app/config").is_dir():
-    raise pytest.UsageError("Set AUTO_MAS_HOST_SOURCE to the AUTO-MAS host checkout.")
+    if source is None or not (source / "app/config").is_dir():
+        raise pytest.UsageError(
+            "Set AUTO_MAS_HOST_SOURCE to the AUTO-MAS host checkout."
+        )
 
-adapter = Path(os.environ.get("AUTO_MAS_ADAPTER_SITE", project / "src")).resolve()
-sys.path[:0] = [
-    str(project),
-    str(adapter),
-    str(source),
-    str(source / "plugins/auto_mas_core/src"),
-]
+    adapter = Path(os.environ.get("AUTO_MAS_ADAPTER_SITE", project / "src")).resolve()
+    sys.path[:0] = [
+        str(project),
+        str(adapter),
+        str(source),
+        str(source / "plugins/auto_mas_core/src"),
+    ]
 
 
 @pytest.fixture(autouse=True)

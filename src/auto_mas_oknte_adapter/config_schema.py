@@ -582,7 +582,9 @@ def ensure_oknte_daily_routine_configs(config_dir: Path) -> None:
         *DEFAULT_CONFIG_DATA.keys(),
     ):
         if _is_unsafe_path(config_dir / check_name):
-            raise ValueError(f"OK-NTE 配置文件不安全（符号链接）: {config_dir / check_name}")
+            raise ValueError(
+                f"OK-NTE 配置文件不安全（符号链接）: {config_dir / check_name}"
+            )
 
     legacy_data = _read_json_object(config_dir / LEGACY_DAILY_TASK_FILE)
     routine_path = config_dir / DAILY_ROUTINE_TASK_FILE
