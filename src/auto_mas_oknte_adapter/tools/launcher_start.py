@@ -35,9 +35,9 @@
 
 流程（启动器界面启动）::
 
-    退出屏保 → 拉起启动器 → 等启动器窗口 → OCR 找「开始游戏」/「更新」按钮
-    并点击（点「更新」后等更新完成按钮变回「开始游戏」再点；点击被吞时按
-    间隔补点，至多 3 次）
+    退出屏保 → 拉起启动器 → 等启动器窗口 → OCR 找「开始游戏」/「更新」/「版本校验」按钮
+    并点击（点「更新」/「版本校验」后等待校验与下载完成，按钮变回「开始游戏」再点；
+    点击被吞时按间隔补点，至多 3 次）
     → 等 HTGame.exe 进程 + 可见窗口出现（游戏就绪，停在标题界面）
 """
 
@@ -112,6 +112,12 @@ _LAUNCHER_RESTART_QUIET_SECONDS = 3.0
 # 下载进行中的判定文本：底部状态行「... 下载中 0% (x/x) 当前速度 xx MB/s」
 # 与右下角「暂停下载」按钮（该按钮仅在下载进行中存在）
 _DOWNLOAD_STATE_TEXTS = ("下载中", "暂停下载")
+# 右下角动作区可点击的更新/校验按钮文本（点击「版本校验」后会变为「正在校验」
+# 或「正在更新」并触发下载，与「更新」走同一等待与补点流程）
+_UPDATE_BUTTON_TEXTS = ("更新", "版本校验")
+# 右下角动作区的校验/更新过渡忙碌态：无百分比/速度文本，不能走下载进度停滞检测，
+# 且必须优先于 _UPDATE_BUTTON_TEXTS 判定，防止「正在更新」被子串误判为可点击的「更新」
+_PREPARING_STATE_TEXTS = ("正在校验", "正在更新")
 # 下载进度相关文本特征：用于构造「下载进度签名」，只看百分比/体积/速度，
 # 避免首页横幅轮播等无关界面变化干扰卡死判定；「剩余时间」本身不是进度，
 # 不能单独作为签名输入。
@@ -269,13 +275,21 @@ def _click_box(
 # ── OCR 文本判定辅助 ─────────────────────────────────────────────────────
 
 
+def _find_matched_text(
+    items: list[_tool_ocr.OCRItem], keywords: tuple[str, ...]
+) -> tuple[str, _tool_ocr.Box] | None:
+    for text, box in items:
+        for keyword in keywords:
+            if keyword in text:
+                return keyword, box
+    return None
+
+
 def _find_text(
     items: list[_tool_ocr.OCRItem], keywords: tuple[str, ...]
 ) -> _tool_ocr.Box | None:
-    for text, box in items:
-        if any(keyword in text for keyword in keywords):
-            return box
-    return None
+    matched = _find_matched_text(items, keywords)
+    return None if matched is None else matched[1]
 
 
 def _action_items(items: list[_tool_ocr.OCRItem]) -> list[_tool_ocr.OCRItem]:
@@ -529,8 +543,9 @@ def start_game_via_launcher(
 ) -> bool:
     """通过启动器拉起异环游戏，直到 HTGame.exe 窗口出现（停在标题界面）。
 
-    启动器按钮有概率是「更新」而非「开始游戏」（游戏有新版本时）：点「更新」
-    后不再重复点击，等更新完成、按钮变回「开始游戏」后再点。
+    启动器按钮有概率是「更新」或「版本校验」而非「开始游戏」（游戏有新版本或
+    需要校验版本时）：点击后不再重复点击，等「正在校验」/「正在更新」与下载
+    完成、按钮变回「开始游戏」后再点。
 
     启动器自身更新按弹窗分两级处理：「全新启动器现已推出」弹窗点「立即体验」
     升级；更新完成后「更新已完成，请重新启动游戏」弹窗点「确定」重启启动器，
@@ -592,9 +607,12 @@ def start_game_via_launcher(
         launcher_upgrade_clicked = False
         last_download_sig: int | None = None
         last_download_progress = time.monotonic()
-        # 连续下载态的累计时长基准：跨帧累计，用于绝对上限兜底；离开下载态
-        # 即清掉，避免下次进入时用到过期时刻（偶发漏识别帧不清停滞计时）
+        # 连续下载/校验忙碌态的累计时长基准：跨帧累计，用于绝对上限兜底；
+        # 仅在明确退出忙碌态（恢复「开始游戏」、启动器升级/重启）时清掉，
+        # 偶发 OCR 漏识别帧或普通提示弹窗不重置，避免绕过绝对上限
         busy_since: float | None = None
+        # 上一帧在过渡忙碌态（「正在校验」/「正在更新」）已记录的文案，用于状态切换日志去重
+        preparing_state: str | None = None
         deadline = time.monotonic() + _FIND_BUTTON_TIMEOUT
         while time.monotonic() < deadline:
             _pause(0, stop_event)
@@ -627,8 +645,9 @@ def start_game_via_launcher(
                 _click_box(hwnd, upgrade_box, after_sleep=3, stop_event=stop_event)
                 launcher_upgrade_clicked = True
                 deadline = max(deadline, now + _UPDATE_TIMEOUT)
-                # 弹窗路径不经过下方「离开下载态」出口：忙碌基准就地清掉
+                # 弹窗路径不经过下方「离开忙碌态」出口：忙碌基准就地清掉
                 busy_since = None
+                preparing_state = None
                 _pause(2, stop_event)
                 continue
 
@@ -657,9 +676,11 @@ def start_game_via_launcher(
                     update_went_busy = False
                     last_download_sig = None
                     last_download_progress = time.monotonic()
-                    # 重启路径不经过「离开下载态」出口：忙碌基准一并清掉，
-                    # 防止二次下载带着重启前的累计时长提前触发绝对上限
+                    # 重启路径不经过下方「开始游戏」恢复出口：重置忙碌基准并收紧查找期限
+                    # （用 min 只收紧不顺延，避免点击被吞反复命中重启弹窗时无限续延）
                     busy_since = None
+                    preparing_state = None
+                    deadline = min(deadline, time.monotonic() + _FIND_BUTTON_TIMEOUT)
                 _pause(2, stop_event)
                 continue
 
@@ -674,17 +695,16 @@ def start_game_via_launcher(
                     _click_box(hwnd, popup_box, after_sleep=2, stop_event=stop_event)
                     # 遮罩期「开始游戏」点击会被吞掉：关掉弹窗后重置点击计数
                     # 与间隔，立即可重试（耗尽提示标志一并重置，恢复后再次耗尽
-                    # 仍能提示）
+                    # 仍能提示）；保留 busy_since，避免反复弹窗重置忙碌硬上限
                     start_clicks = 0
                     last_start_click = None
                     start_click_exhausted_logged = False
-                    # 弹窗路径不经过下方「离开下载态」出口：忙碌基准就地清掉
-                    busy_since = None
                     _pause(1, stop_event)
                     continue
 
             # 游戏下载进行中：基于下载状态动态续延等待，并以下载进度签名检测卡死
             if _find_text(items, _DOWNLOAD_STATE_TEXTS) is not None:
+                preparing_state = None
                 if update_clicked:
                     update_went_busy = True
                 if busy_since is None:
@@ -711,21 +731,52 @@ def start_game_via_launcher(
                 _pause(2, stop_event)
                 continue
 
-            # 离开下载态：清掉忙碌基准，避免下次进入时用到过期时刻（漏识别帧
-            # 不重置停滞计时与 went_busy，见上）
-            busy_since = None
-
             action_items = _action_items(items)
+
+            # 校验/更新过渡态（「正在校验」/「正在更新」）：按钮已进入忙碌态，
+            # 此时画面无百分比/速度文本，不能走下载进度停滞检测，但需动态续延等待
+            # 并标记 update_went_busy，避免「正在更新」被下方「更新」子串误补点。
+            preparing_match = _find_matched_text(action_items, _PREPARING_STATE_TEXTS)
+            if preparing_match is not None:
+                preparing_label, _ = preparing_match
+                if update_clicked:
+                    update_went_busy = True
+                if busy_since is None:
+                    busy_since = now
+                elif now - busy_since >= _BUSY_WAIT_HARD_LIMIT_SECONDS:
+                    raise RuntimeError(
+                        f"启动器「{preparing_label}」超出"
+                        f" {_BUSY_WAIT_HARD_LIMIT_SECONDS / 60:g} 分钟仍未完成，"
+                        "请人工确认启动器状态"
+                    )
+                if preparing_state != preparing_label:
+                    preparing_state = preparing_label
+                    on_log(f"检测到启动器处于「{preparing_label}」状态，继续等待...")
+                deadline = max(deadline, now + _UPDATE_ACTIVE_GRACE_SECONDS)
+                last_download_sig = None
+                last_download_progress = now
+                _pause(2, stop_event)
+                continue
+
             start_box = _find_text(action_items, ("开始游戏",))
-            update_box = None if start_box else _find_text(action_items, ("更新",))
+            update_match = (
+                None
+                if start_box
+                else _find_matched_text(action_items, _UPDATE_BUTTON_TEXTS)
+            )
+            update_label, update_box = (
+                update_match if update_match is not None else (None, None)
+            )
             if update_clicked and start_box is not None:
-                # 「开始游戏」已取代「更新」：停止补点，进入启动流程。
+                # 「开始游戏」已取代「更新」/「版本校验」：停止补点，进入启动流程。
                 start_button_gone = True
-            if start_box is not None and update_clicked and start_button_gone:
-                # 更新完成后按钮已真正变回「开始游戏」（中间被进度 UI/遮罩
-                # 取代过）：重置点击预算与更新标记，允许再次点击进入游戏
-                # （更新后无重启弹窗时此处是唯一再点入口）
-                on_log("游戏更新完成，按钮已恢复「开始游戏」，继续启动...")
+            if start_box is not None and (
+                (update_clicked and start_button_gone) or busy_since is not None
+            ):
+                # 更新/校验完成后按钮已恢复「开始游戏」：重置忙碌基准、更新状态与
+                # 启动阶段期限（不再继承更新阶段长达数小时的 deadline）
+                if update_clicked and start_button_gone:
+                    on_log("游戏更新完成，按钮已恢复「开始游戏」，继续启动...")
                 start_clicks = 0
                 last_start_click = None
                 start_click_exhausted_logged = False
@@ -735,6 +786,9 @@ def start_game_via_launcher(
                 update_click_retries = 0
                 update_exhausted_logged = False
                 update_went_busy = False
+                busy_since = None
+                preparing_state = None
+                deadline = now + _START_GAME_TIMEOUT
                 # 仅在「开始游戏」这一强完成证据出现时重置下载停滞基准；
                 # 单帧漏识别忙碌状态不能让卡死计时重新开始。
                 last_download_sig = None
@@ -766,13 +820,16 @@ def start_game_via_launcher(
                 last_start_click = now
                 deadline = max(deadline, now + _START_GAME_TIMEOUT)
             elif update_box is not None and not update_clicked:
-                on_log("检测到启动器「更新」按钮，正在更新游戏，等待时间将延长...")
+                on_log(
+                    f"检测到启动器「{update_label}」按钮，正在更新游戏，等待时间将延长..."
+                )
                 _click_box(hwnd, update_box, after_sleep=3, stop_event=stop_event)
                 update_clicked = True
                 last_update_click = now
                 update_click_retries = 0
                 update_exhausted_logged = False
                 update_went_busy = False
+                preparing_state = None
                 deadline = max(deadline, now + _UPDATE_TIMEOUT)
             elif (
                 update_box is not None
@@ -782,17 +839,17 @@ def start_game_via_launcher(
                 and last_update_click is not None
                 and now - last_update_click >= _UPDATE_CLICK_RETRY_SECONDS
             ):
-                # 点击「更新」后按钮长时间停留原状（未进入下载态）：判定
-                # 点击被吞，按间隔补点，最多补三次。
+                # 点击「更新」/「版本校验」后按钮长时间停留原状（未进入忙碌态）：
+                # 判定点击被吞，按间隔补点，最多补三次。
                 if update_click_retries < _UPDATE_CLICK_RETRY_LIMIT:
-                    on_log("「更新」点击未生效，补点一次...")
+                    on_log(f"「{update_label}」点击未生效，补点一次...")
                     _click_box(hwnd, update_box, after_sleep=3, stop_event=stop_event)
                     update_click_retries += 1
                     last_update_click = now
                 elif not update_exhausted_logged:
                     update_exhausted_logged = True
                     on_log(
-                        f"「更新」已补点 {_UPDATE_CLICK_RETRY_LIMIT} 次仍未生效，"
+                        f"「{update_label}」已补点 {_UPDATE_CLICK_RETRY_LIMIT} 次仍未生效，"
                         "停止补点并继续等待（可能被遮挡或启动器异常）"
                     )
             _pause(2, stop_event)
