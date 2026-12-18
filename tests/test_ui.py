@@ -1,6 +1,8 @@
 """托管、账号和计划编辑器的宿主契约。"""
 
 import json
+import os
+import tomllib
 from email import message_from_bytes
 from pathlib import Path
 from shutil import copy2, copytree
@@ -23,10 +25,12 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from packaging.requirements import Requirement
 
+import auto_mas_oknte_adapter
+
 NAME = "oknte_adapter"
 MODULE = "auto_mas_oknte_adapter"
 SOURCE = Path(__file__).resolve().parents[1]
-PACKAGE = SOURCE / "src" / MODULE
+PACKAGE = Path(auto_mas_oknte_adapter.__file__).resolve().parent
 PAGES = {"script", "user", "plan"}
 LOCALES = ("zh-CN", "en-US", "ja-JP")
 
@@ -400,15 +404,19 @@ async def test_panel_returns_partial_save_details(editor, monkeypatch, tmp_path)
 
 
 def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
-    from setuptools.build_meta import build_wheel
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        [wheel] = (SOURCE / "dist").glob("*.whl")
+        assert not PACKAGE.is_relative_to(SOURCE / "src")
+    else:
+        from setuptools.build_meta import build_wheel
 
-    checkout = tmp_path / "sources"
-    checkout.mkdir()
-    for filename in ("pyproject.toml", "README.md", "LICENSE"):
-        copy2(SOURCE / filename, checkout)
-    copytree(PACKAGE, checkout / "src" / MODULE)
-    monkeypatch.chdir(checkout)
-    wheel = tmp_path / build_wheel(str(tmp_path))
+        checkout = tmp_path / "sources"
+        checkout.mkdir()
+        for filename in ("pyproject.toml", "README.md", "LICENSE"):
+            copy2(SOURCE / filename, checkout)
+        copytree(PACKAGE, checkout / "src" / MODULE)
+        monkeypatch.chdir(checkout)
+        wheel = tmp_path / build_wheel(str(tmp_path))
     with ZipFile(wheel) as archive:
         metadata = next(
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
@@ -452,7 +460,15 @@ def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
             if (requirement := Requirement(item)).name == "auto-mas-core"
         ]
         assert len(core_requirements) == 1
-        assert str(core_requirements[0].specifier) == "==5.10.0b2.dev3"
+        project = tomllib.loads((SOURCE / "pyproject.toml").read_text("utf-8"))[
+            "project"
+        ]
+        [declared] = [
+            dependency
+            for dependency in map(Requirement, project["dependencies"])
+            if dependency.name == "auto-mas-core"
+        ]
+        assert core_requirements[0] == declared
         required = {
             f"{MODULE}/ui/manifest.json",
             *(f"{MODULE}/ui/{page}.js" for page in PAGES),
