@@ -27,11 +27,13 @@ from auto_mas_core.host.utils import get_logger
 
 from .config import OkNteConfig as RuntimeOkNteConfig
 from .config_schema import (
+    CONFIG_DISPLAY_NAMES,
     CONFIG_GROUPS,
     DAILY_ROUTINE_CONFIGS_FILE,
     DAILY_ROUTINE_TASK_FILE,
     DEFAULT_CONFIG_DATA,
-    PLUGIN_CONFIG_GROUP,
+    TASK_INDEX_MAP,
+    UNCLASSIFIED_CONFIG_GROUP,
     _normalize_daily_routine_items,
     _translate,
     build_fields_for_config,
@@ -305,7 +307,7 @@ def list_configs_with_warnings(
                     {
                         "filename": entry.filename,
                         "displayName": entry.translated_display_name(option_labels),
-                        "group": PLUGIN_CONFIG_GROUP,
+                        "group": entry.group,
                         "taskIndex": None,
                         "fieldCount": max(
                             len(entry.fields), len(entry.default_config), 1
@@ -315,26 +317,63 @@ def list_configs_with_warnings(
                     }
                 ]
             else:
-                configs_info = [
-                    {
-                        "filename": filename,
-                        "displayName": _translate(
-                            filename.removesuffix(".json"), option_labels
+                builtin_group = catalog.builtin_group_of(filename)
+                if builtin_group is not None:
+                    display_name = next(
+                        (
+                            label
+                            for registered, label in CONFIG_DISPLAY_NAMES.items()
+                            if registered.casefold() == target_key
                         ),
-                        "group": PLUGIN_CONFIG_GROUP,
-                        "taskIndex": None,
-                        "fieldCount": 1,
-                        "editable": True,
-                        "source": {
-                            "kind": "unclassified",
-                            "pluginId": None,
-                            "pluginName": None,
-                            "metadataSource": "json",
-                            "status": "unverified",
-                            "warnings": [],
-                        },
-                    }
-                ]
+                        _translate(filename.removesuffix(".json"), option_labels),
+                    )
+                    task_index = next(
+                        (
+                            index
+                            for registered, index in TASK_INDEX_MAP.items()
+                            if registered.casefold() == target_key
+                        ),
+                        None,
+                    )
+                    configs_info = [
+                        {
+                            "filename": filename,
+                            "displayName": display_name,
+                            "group": builtin_group,
+                            "taskIndex": task_index,
+                            "fieldCount": 1,
+                            "editable": True,
+                            "source": {
+                                "kind": "builtin",
+                                "pluginId": None,
+                                "pluginName": None,
+                                "metadataSource": "json",
+                                "status": "verified",
+                                "warnings": [],
+                            },
+                        }
+                    ]
+                else:
+                    configs_info = [
+                        {
+                            "filename": filename,
+                            "displayName": _translate(
+                                filename.removesuffix(".json"), option_labels
+                            ),
+                            "group": UNCLASSIFIED_CONFIG_GROUP,
+                            "taskIndex": None,
+                            "fieldCount": 1,
+                            "editable": True,
+                            "source": {
+                                "kind": "unclassified",
+                                "pluginId": None,
+                                "pluginName": None,
+                                "metadataSource": "json",
+                                "status": "unverified",
+                                "warnings": [],
+                            },
+                        }
+                    ]
 
     corrupted_panel_keys = {name.casefold() for name in sync_result.corrupted_files}
     corrupted_native_keys = {
@@ -537,7 +576,7 @@ def _select_reference_script(plan_uid: uuid.UUID) -> RuntimeOkNteConfig | None:
             Config.ScriptConfig.items(), key=lambda pair: str(pair[0])
         )
         if isinstance(script, RuntimeOkNteConfig)
-        and any(user.Info.PlanMode == plan_uid for _, user in script.UserData.items())
+        and any(user.info.plan_mode == plan_uid for _, user in script.UserData.items())
     ]
     return candidates[0] if candidates else None
 
@@ -646,7 +685,7 @@ def plan_configs(
             for _, script in Config.ScriptConfig.items()
             if isinstance(script, RuntimeOkNteConfig)
             and any(
-                user.Info.PlanMode == plan.uid for _, user in script.UserData.items()
+                user.info.plan_mode == plan.uid for _, user in script.UserData.items()
             )
         ),
         None,

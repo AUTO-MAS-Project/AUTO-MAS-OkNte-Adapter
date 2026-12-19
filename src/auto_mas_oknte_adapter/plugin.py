@@ -55,6 +55,7 @@ def execution_session_check(
 class Plugin(ScriptAdapterPlugin):
     """OK-NTE 专项插件入口。"""
 
+    wants = ("obs.save_replay",)
     script_type_key = "OkNte"
     api_router = router
     decl = ScriptTypeDecl(

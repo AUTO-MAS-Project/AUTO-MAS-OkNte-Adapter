@@ -12,6 +12,8 @@ from auto_mas_oknte_adapter.config import OkNteConfig, OkNteUserConfig
 from auto_mas_oknte_adapter.config_schema import (
     DAILY_ROUTINE_CONFIGS_FILE,
     DAILY_ROUTINE_TASK_FILE,
+    PLUGIN_CONFIG_GROUP,
+    UNCLASSIFIED_CONFIG_GROUP,
     get_all_config_info,
 )
 from auto_mas_oknte_adapter.config_sync import (
@@ -54,17 +56,23 @@ def installed_plugin(tmp_path):
 
 def test_static_plugin_discovery_adds_plugin_group_and_nested_fields(installed_plugin):
     runtime, native, _ = installed_plugin
+    write_json(native / "AutoBidAuctionTask.json", {"loops": 0})
     catalog = discover_plugin_configs(runtime_root=runtime, native_config_dir=native)
     entry = catalog.get_entry("SampleTask.json")
     assert entry is not None and entry.editable
     assert entry.to_source_dict()["metadataSource"] == "ast"
 
-    file = next(
-        item
-        for item in get_all_config_info(catalog)
-        if item["filename"] == entry.filename
+    all_info = get_all_config_info(catalog)
+    file = next(item for item in all_info if item["filename"] == entry.filename)
+    assert file["group"] == PLUGIN_CONFIG_GROUP
+
+    unclassified = next(
+        item for item in all_info if item["filename"] == "AutoBidAuctionTask.json"
     )
-    assert file["group"] == "插件配置"
+    assert unclassified["group"] == UNCLASSIFIED_CONFIG_GROUP
+    assert unclassified["source"]["kind"] == "unclassified"
+    assert all_info.index(file) < all_info.index(unclassified)
+
     fields = {
         field["name"]: field
         for field in build_plugin_fields(
@@ -296,3 +304,147 @@ async def test_file_mode_unclassified_config_uses_oknte_translation(
     assert len(files) == 1
     assert files[0]["filename"] == "LoosePluginTask.json"
     assert files[0]["displayName"] == "松散插件任务"
+    assert files[0]["group"] == UNCLASSIFIED_CONFIG_GROUP
+    assert files[0]["source"]["kind"] == "unclassified"
+
+
+@pytest.mark.asyncio
+async def test_file_mode_registered_builtin_keeps_builtin_group_and_source(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "oknte-install"
+    working = root / "data" / "apps" / "ok-nte" / "working"
+    (working / "src").mkdir(parents=True)
+    (working / "src" / "config.py").write_text(
+        'config = {"global_configs": ["FreshConfig"]}\n',
+        encoding="utf-8",
+    )
+    dynamic_file = tmp_path / "external" / "freshconfig.json"
+    dynamic_file.parent.mkdir(parents=True)
+    write_json(dynamic_file, {"enabled": True})
+
+    static_file = tmp_path / "external" / "fishingtask.json"
+    write_json(static_file, {"控条模式": "长按"})
+
+    scripts = ConfigCollection.build([OkNteConfig])
+    await scripts.activate()
+    sid_dyn = scripts.add(
+        OkNteConfig,
+        payload={
+            "Info": {"RootPath": root},
+            "Script": {"ConfigPath": dynamic_file, "ConfigPathMode": "File"},
+        },
+    )
+    sid_static = scripts.add(
+        OkNteConfig,
+        payload={
+            "Info": {"RootPath": root},
+            "Script": {"ConfigPath": static_file, "ConfigPathMode": "File"},
+        },
+    )
+    await scripts.commit()
+    uid_dyn = scripts[sid_dyn].users.add(OkNteUserConfig)
+    await scripts[sid_dyn].users.commit()
+    uid_static = scripts[sid_static].users.add(OkNteUserConfig)
+    await scripts[sid_static].users.commit()
+    monkeypatch.setattr(Config, "ScriptConfig", scripts)
+
+    dyn_files, _, _ = api_service.list_configs(str(sid_dyn), str(uid_dyn))
+    assert len(dyn_files) == 1
+    assert dyn_files[0]["group"] == "全局配置"
+    assert dyn_files[0]["source"]["kind"] == "builtin"
+    assert dyn_files[0]["source"]["status"] == "verified"
+
+    static_files, _, _ = api_service.list_configs(str(sid_static), str(uid_static))
+    assert len(static_files) == 1
+    assert static_files[0]["group"] == "任务配置"
+    assert static_files[0]["displayName"] == "自动钓鱼"
+    assert static_files[0]["taskIndex"] == 3
+    assert static_files[0]["source"]["kind"] == "builtin"
+
+
+def test_plugin_and_unclassified_groups_for_conflict_restricted_and_unavailable(
+    tmp_path, monkeypatch
+):
+    runtime = tmp_path / "runtime"
+    native = runtime / "configs"
+    quick = tmp_path / "quick"
+    native.mkdir(parents=True)
+    quick.mkdir(parents=True)
+
+    # 两个插件声明同名配置 -> 插件归属冲突（仍属「插件配置」，不可编辑/部署）
+    for folder_name in ("plug_a", "plug_b"):
+        plug = runtime / "ok_import" / folder_name
+        plug.mkdir(parents=True)
+        write_json(
+            plug / "manifest.json",
+            {"script_name": folder_name, "tasks": [["task.py", "SharedTask"]]},
+        )
+        (plug / "task.py").write_text(
+            'class SharedTask(BaseTask):\n    default_config = {"k": 1}\n',
+            encoding="utf-8",
+        )
+    write_json(native / "SharedTask.json", {"k": 2})
+
+    # 受限插件按文件名 stem 匹配 -> 「插件配置」且受限但原生存在可编辑/部署
+    restricted_dir = runtime / "ok_import" / "secret_plug"
+    restricted_dir.mkdir(parents=True)
+    secret_manifest = restricted_dir / "manifest.json"
+    write_json(secret_manifest, {"script_name": "Secret"})
+    write_json(native / "SecretPlugTask.json", {"x": 1})
+
+    # 仅存在于面板目录的残留文件 -> 「未归类配置」且标记 unavailable（不可编辑/部署）
+    write_json(quick / "OrphanQuick.json", {"old": True})
+
+    real_open = Path.open
+
+    def deny_secret(path, *args, **kwargs):
+        if path == secret_manifest:
+            raise PermissionError("denied")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_secret)
+    catalog = discover_plugin_configs(
+        runtime_root=runtime, native_config_dir=native, existing_quick_dir=quick
+    )
+    by_name = {item["filename"]: item for item in get_all_config_info(catalog)}
+    deployable = {name.casefold() for name in catalog.deployable_filenames()}
+    editable = {name.casefold() for name in catalog.editable_filenames()}
+
+    assert by_name["SharedTask.json"]["group"] == PLUGIN_CONFIG_GROUP
+    assert by_name["SharedTask.json"]["source"]["status"] == "conflict"
+    assert not by_name["SharedTask.json"]["editable"]
+    assert "sharedtask.json" not in editable
+    assert "sharedtask.json" not in deployable
+
+    assert by_name["SecretPlugTask.json"]["group"] == PLUGIN_CONFIG_GROUP
+    assert by_name["SecretPlugTask.json"]["source"]["status"] == "restricted"
+    assert by_name["SecretPlugTask.json"]["editable"]
+    assert "secretplugtask.json" in editable
+    assert "secretplugtask.json" in deployable
+
+    assert by_name["OrphanQuick.json"]["group"] == UNCLASSIFIED_CONFIG_GROUP
+    assert by_name["OrphanQuick.json"]["source"]["kind"] == "unclassified"
+    assert "orphanquick.json" not in deployable
+
+    # 扫描完整时，仅存在于面板目录的残留文件标记为 unavailable 且不可编辑/部署
+    monkeypatch.undo()
+    write_json(
+        secret_manifest,
+        {"script_name": "Secret", "tasks": []},
+    )
+    clean_catalog = discover_plugin_configs(
+        runtime_root=runtime, native_config_dir=native, existing_quick_dir=quick
+    )
+    clean_by_name = {
+        item["filename"]: item for item in get_all_config_info(clean_catalog)
+    }
+    assert clean_by_name["OrphanQuick.json"]["group"] == UNCLASSIFIED_CONFIG_GROUP
+    assert clean_by_name["OrphanQuick.json"]["source"]["status"] == "unavailable"
+    assert not clean_by_name["OrphanQuick.json"]["editable"]
+    assert "orphanquick.json" not in {
+        name.casefold() for name in clean_catalog.editable_filenames()
+    }
+    assert "orphanquick.json" not in {
+        name.casefold() for name in clean_catalog.deployable_filenames()
+    }

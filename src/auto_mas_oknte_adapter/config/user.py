@@ -13,39 +13,34 @@
 #   along with AUTO-MAS. If not, see <https://www.gnu.org/licenses/>.
 #   Contact: DLmaster_361@163.com
 
-"""OK-NTE 账号配置，保留原字段名并投影插件基类字段。"""
+"""OK-NTE 账号配置，账号字段由宿主统一读取，旧数据按字段迁移。"""
 
 from __future__ import annotations
 
-import json
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 from uuid import UUID
 
-from auto_mas_core import UserEntry
+from auto_mas_core import TagItem, UserEntry
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
     UiVisibility,
-    Virtual,
     collection,
     encrypted,
     legacy,
     ref,
     ui,
-    ui_visibility,
     virtual_field,
 )
+from auto_mas_core.host.config_types import FilePath, WindowsNameString
 from auto_mas_core.host.models_config_queue import Webhook
 from auto_mas_core.host.models_config_shared import (
-    AccountCredentialFields,
-    AccountNameFields,
     AccountRunFields,
     AccountRunStatusFields,
-    AccountScriptHookFields,
     none_as,
 )
 from auto_mas_core.host.utils import constants as _utils_constants
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ..client_binding import AccountClientBinding
 from .plan import OkNtePlanConfig
@@ -62,7 +57,7 @@ def _tag_last_status(status: object) -> str:
 
 def _tag_notes(config: Any) -> dict:
     """备注标签。"""
-    notes = config.Info.Notes
+    notes = config.info.notes
     return {
         "text": (f"备注：{notes}" if len(notes) <= 20 else f"备注：{notes[:20]}..."),
         "color": "default",
@@ -71,7 +66,7 @@ def _tag_notes(config: Any) -> dict:
 
 def _tag_remained_days(config: Any) -> dict:
     """剩余天数标签。"""
-    remained_day = config.Info.RemainedDay
+    remained_day = config.info.remained_day
     if remained_day == -1:
         tag_color = "default"
     elif remained_day == 0:
@@ -92,6 +87,13 @@ def _tag_remained_days(config: Any) -> dict:
     }
 
 
+class _LegacyAccountInfo(NamedTuple):
+    """待移除。仅供旧版 UserData 的 Python 读取方使用，不进入配置模型。"""
+
+    Name: str
+    PlanMode: UUID | Literal["Fixed"]
+
+
 class OkNteUserConfig(UserEntry):
     """OK-NTE 账号配置（ok-script 线）"""
 
@@ -108,10 +110,6 @@ class OkNteUserConfig(UserEntry):
         )
 
     related_config: ClassVar = {}
-
-    @ui_visibility("action.edit_native")
-    def _edit_native_visibility(self) -> UiVisibility:
-        return self.native_config_visibility()
 
     OKNTE_TASK_BOOK: ClassVar[dict[int, str]] = {
         1: "启动游戏",
@@ -143,10 +141,68 @@ class OkNteUserConfig(UserEntry):
 
     Data: DataFields = Field(default_factory=DataFields)
 
-    class InfoFields(
-        AccountNameFields, AccountCredentialFields, AccountScriptHookFields
-    ):
-        PlanMode: Annotated[
+    @model_validator(mode="before")
+    @classmethod
+    def _prepare_input(cls, value):
+        """旧版同时保存了基类默认值和专项设置，读取专项实际使用的值。"""
+        if isinstance(value, dict) and ("Info" in value or "Notify" in value):
+            value = dict(value)
+            if isinstance(value.get("Info"), dict) and isinstance(
+                value.get("info"), dict
+            ):
+                metadata = dict(value["info"])
+                for old, current in (
+                    ("Base", "mode"),
+                    ("Mode", "mode"),
+                    ("IfQuickConfig", "if_quick_config"),
+                ):
+                    if old in value["Info"]:
+                        metadata.pop(current, None)
+                value["info"] = metadata
+            if "Notify" in value:
+                value.pop("notify", None)
+        return super()._prepare_input(value)
+
+    async def _activate_from_payload(self, payload, *, regenerate_uuids=False):
+        await super()._activate_from_payload(
+            type(self)._prepare_input(payload), regenerate_uuids=regenerate_uuids
+        )
+
+    class InfoFields(UserEntry.Info):
+        name: Annotated[WindowsNameString, legacy(group="Info", name="Name")] = Field(
+            default_factory=lambda: "新账号", description="账号名称"
+        )
+        notes: Annotated[
+            str, legacy(group="Info", name="Notes"), ui(widget="textarea")
+        ] = Field(default_factory=lambda: "无", description="备注")
+        remained_day: Annotated[
+            int,
+            Field(ge=-1, le=9999),
+            none_as(-1),
+            legacy(group="Info", name="RemainedDay"),
+        ] = Field(default_factory=lambda: -1, description="剩余天数")
+        enabled: Annotated[bool, legacy(group="Info", name="Status")] = Field(
+            default_factory=lambda: True, description="是否启用"
+        )
+        id: Annotated[str, encrypted(), legacy(group="Info", name="Id")] = Field(
+            description="账号", default_factory=lambda: ""
+        )
+        password: Annotated[str, encrypted(), legacy(group="Info", name="Password")] = (
+            Field(description="密码", default_factory=lambda: "")
+        )
+        if_script_after_task: Annotated[
+            bool, legacy(group="Info", name="IfScriptAfterTask")
+        ] = Field(default_factory=lambda: False, description="是否在任务后执行脚本")
+        if_script_before_task: Annotated[
+            bool, legacy(group="Info", name="IfScriptBeforeTask")
+        ] = Field(default_factory=lambda: False, description="是否在任务前执行脚本")
+        script_after_task: Annotated[
+            FilePath, legacy(group="Info", name="ScriptAfterTask")
+        ] = Field(default_factory=lambda: None, description="任务后脚本路径")
+        script_before_task: Annotated[
+            FilePath, legacy(group="Info", name="ScriptBeforeTask")
+        ] = Field(default_factory=lambda: None, description="任务前脚本路径")
+        plan_mode: Annotated[
             UUID | Literal["Fixed"],
             ref(
                 "PlanConfig",
@@ -155,73 +211,58 @@ class OkNteUserConfig(UserEntry):
                 entry_types=(OkNtePlanConfig,),
                 display_field="Info.Name",
             ),
+            legacy(group="Info", name="PlanMode"),
         ] = Field(default="Fixed", description="固定配置或 OkNte 计划表")
-
-        Base: Annotated[
+        mode: Annotated[
             Literal["shared", "independent", "native"],
             legacy(
                 group="Info",
                 name="Mode",
                 convert=_utils_constants.normalize_base_source,
             ),
+            legacy(group="Info", name="Base"),
         ] = Field(
             description="base 来源（shared=共享、independent=独立、native=脚本原生配置）",
             default_factory=lambda: "shared",
         )
-
-        Id: Annotated[str, encrypted()] = Field(
-            description="账号", default_factory=lambda: ""
+        if_quick_config: Annotated[bool, legacy(group="Info", name="IfQuickConfig")] = (
+            Field(
+                description="是否启用覆写常规配置（与配置来源独立）",
+                default_factory=lambda: True,
+            )
+        )
+        server: Annotated[Literal["官服"], legacy(group="Info", name="Resource")] = (
+            Field(default_factory=lambda: "官服", description="游戏服务器")
         )
 
-        IfQuickConfig: bool = Field(
-            description="是否启用覆写常规配置（与配置来源独立）",
-            default_factory=lambda: True,
-        )
+    info: InfoFields = Field(default_factory=InfoFields)
 
-        Password: Annotated[str, encrypted()] = Field(
-            description="密码", default_factory=lambda: ""
-        )
+    @property
+    def Info(self) -> _LegacyAccountInfo:
+        """兼容旧宿主的账号恢复检查。改读 info.name 和 info.plan_mode 后移除。"""
+        return _LegacyAccountInfo(self.info.name, self.info.plan_mode)
 
-        Resource: Literal["官服"] = Field(
-            default_factory=lambda: "官服", description="游戏服务器"
-        )
-
-    Info: InfoFields = Field(default_factory=InfoFields)
-
-    class NotifyFields(ConfigGroup):
-        Enabled: bool = Field(description="是否启用通知", default_factory=lambda: False)
-
-        IfSendMail: bool = Field(
-            description="是否发送邮件通知", default_factory=lambda: False
-        )
-
-        IfSendStatistic: bool = Field(
-            description="是否发送统计信息", default_factory=lambda: False
-        )
-
-        IfServerChan: bool = Field(
-            description="是否使用Server酱推送", default_factory=lambda: False
-        )
-
-        PushLogMode: Annotated[
+    class NotifyFields(UserEntry.Notify):
+        if_send_statistic: Annotated[
+            bool,
+            legacy(group="Notify", name="IfSendStatistic"),
+            ui(visibility=lambda entry: entry._notify_visibility()),
+        ] = Field(description="是否发送统计信息", default_factory=lambda: False)
+        push_log_mode: Annotated[
             Literal["关闭", "逐条", "汇总"],
             legacy(
                 group="Notify",
                 name="PushLogEnabled",
                 convert=lambda value: "关闭" if value is False else "汇总",
             ),
+            legacy(group="Notify", name="PushLogMode"),
+            ui(visibility=lambda entry: entry._notify_visibility()),
         ] = Field(
             default_factory=lambda: "汇总",
             description="任务报告节点详情的推送模式（log_box 采集的关键节点）： 关闭 = 不采集；逐条 = 采集并逐条带回时间戳；汇总 = 采集并按状态聚合",
         )
 
-        ServerChanKey: Annotated[str, ui(secret=True)] = Field(
-            description="ServerChanKey", default_factory=lambda: ""
-        )
-
-        ToAddress: str = Field(description="邮件接收地址", default_factory=lambda: "")
-
-    Notify: NotifyFields = Field(default_factory=NotifyFields)
+    notify: NotifyFields = Field(default_factory=NotifyFields)
 
     class TaskFields(ConfigGroup):
         ExitOnFinish: bool = Field(
@@ -234,9 +275,11 @@ class OkNteUserConfig(UserEntry):
         )
 
     Task: TaskFields = Field(default_factory=TaskFields)
-    Notify_CustomWebhooks: ConfigCollection[Webhook] = collection(Webhook)
+    custom_webhooks: Annotated[
+        ConfigCollection[Webhook], legacy(group="", name="Notify_CustomWebhooks")
+    ] = collection(Webhook)
 
-    def getTags(self) -> str:
+    def getTags(self) -> list[dict[str, str]]:
         tags = []
         last_status = self.Data.LastProxyStatus
         tags.append(
@@ -250,27 +293,11 @@ class OkNteUserConfig(UserEntry):
         tags.append({"text": f"任务：{task_label}", "color": "orange"})
         tags.append(_tag_remained_days(self))
         tags.append(_tag_notes(self))
-        return json.dumps(tags, ensure_ascii=False)
+        return tags
 
-    @virtual_field("Info.Tag")
-    def compute_Info_Tag(self):
+    @virtual_field("info.tags")
+    def compute_tags(self) -> list[TagItem]:
         try:
-            return self.getTags()
+            return [TagItem(**item) for item in self.getTags()]
         except Exception as exc:
-            return str(exc)
-
-    class Metadata(UserEntry.Info):
-        name: Virtual[str] = None  # pyright: ignore[reportIncompatibleVariableOverride]
-        enabled: Virtual[bool] = None  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    info: Metadata = Field(default_factory=Metadata)  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    @virtual_field("info.name")
-    def plugin_name(self) -> str:
-        """向宿主提供已有账号名称。"""
-        return self.Info.Name
-
-    @virtual_field("info.enabled")
-    def plugin_enabled(self) -> bool:
-        """向宿主提供已有账号启用状态。"""
-        return self.Info.Status
+            return [TagItem(text=str(exc), color="red")]

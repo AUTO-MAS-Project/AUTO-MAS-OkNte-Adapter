@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.0b1]
+
+- 适配宿主 SDK `5.10.0b2.dev5`。
+
 ## [Unreleased]
 
 ### Fixed

@@ -21,7 +21,7 @@ from copy import deepcopy
 from pathlib import Path as NativePath
 from typing import Annotated, Any, ClassVar, Literal
 
-from auto_mas_core import ScriptEntry
+from auto_mas_core import Plugin, ScriptEntry, ui_visibility
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -29,7 +29,6 @@ from auto_mas_core.host.config import (
     Virtual,
     collection,
     ui,
-    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.config_types import (
@@ -146,10 +145,6 @@ class OkNteConfig(ScriptEntry):
 
     related_config: ClassVar = {}
 
-    @ui_visibility("action.edit_native")
-    def _edit_native_visibility(self) -> UiVisibility:
-        return self.native_config_visibility()
-
     class GameFields(ConfigGroup):
         AccountSwitch: bool = Field(
             default_factory=lambda: False,
@@ -233,7 +228,19 @@ class OkNteConfig(ScriptEntry):
             description="重试次数限制", default_factory=lambda: 1
         )
 
+        failure_replay_enabled: Annotated[bool, ui(span=8)] = Field(
+            default=False, description="OBS 失败回放"
+        )
+
     Run: RunFields = Field(default_factory=RunFields)
+
+    @ui_visibility("Run.failure_replay_enabled")
+    def _failure_replay_visibility(self) -> UiVisibility:
+        return (
+            UiVisibility.SHOW
+            if Plugin.services.get("obs.save_replay") is not None
+            else UiVisibility.HIDE
+        )
 
     class ScriptFields(ConfigGroup):
         Arguments: CliArgumentListString = Field(

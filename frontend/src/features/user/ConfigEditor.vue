@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { UndoOutlined } from '@ant-design/icons-vue'
+import { RightOutlined, UndoOutlined } from '@ant-design/icons-vue'
 import { NoData } from '@auto-mas/ui'
 import type { PluginPanelContext } from '@auto-mas/host'
 import { translateEditorLabel } from '../../shared/editorLabels'
@@ -28,13 +28,16 @@ const emit = defineEmits<{
 }>()
 
 const t = (key: string, params?: Record<string, string | number>) => translateEditorLabel(props.panel, key, params)
+const UNCLASSIFIED_GROUP = '未归类配置'
 const activeFilename = ref('')
+const unclassifiedExpanded = ref(false)
 const groupNames: Record<string, string> = {
   常规: 'general',
   任务配置: 'tasks',
   触发配置: 'trigger',
   全局配置: 'global',
   插件配置: 'plugins',
+  [UNCLASSIFIED_GROUP]: 'unclassified',
 }
 /** 左侧导航按分组聚合，保持后端给出的分组顺序与文件顺序。 */
 const groups = computed(() => {
@@ -61,6 +64,32 @@ watch(
   },
   { immediate: true }
 )
+
+const onlyUnclassifiedGroup = computed(
+  () => groups.value.length === 1 && groups.value[0].name === UNCLASSIFIED_GROUP
+)
+
+watch(
+  onlyUnclassifiedGroup,
+  onlyUnclassified => {
+    unclassifiedExpanded.value = onlyUnclassified
+  },
+  { immediate: true }
+)
+
+function isCollapsibleGroup(name: string) {
+  return name === UNCLASSIFIED_GROUP
+}
+
+function isGroupExpanded(name: string) {
+  return !isCollapsibleGroup(name) || unclassifiedExpanded.value
+}
+
+function toggleGroup(name: string) {
+  if (isCollapsibleGroup(name)) {
+    unclassifiedExpanded.value = !unclassifiedExpanded.value
+  }
+}
 
 function groupLabel(name: string) {
   return name && groupNames[name] ? t('fields.group.' + groupNames[name]) : name
@@ -126,23 +155,41 @@ const unlisted = computed(() => {
       <aside class="oknte-editor-nav">
         <div v-if="groups.length" class="oknte-config-groups" role="navigation" :aria-label="t('fields.files')">
           <div v-for="group in groups" :key="group.name" class="oknte-config-group">
-            <div v-if="groupLabel(group.name)" class="oknte-config-group-title">
+            <button
+              v-if="isCollapsibleGroup(group.name)"
+              type="button"
+              class="oknte-config-group-title oknte-config-group-toggle"
+              :aria-expanded="isGroupExpanded(group.name)"
+              @click="toggleGroup(group.name)"
+            >
+              <RightOutlined
+                class="oknte-config-group-arrow"
+                :class="{ 'oknte-config-group-arrow--expanded': isGroupExpanded(group.name) }"
+              />
+              <span>{{ groupLabel(group.name) }}</span>
+            </button>
+            <div v-else-if="groupLabel(group.name)" class="oknte-config-group-title">
               {{ groupLabel(group.name) }}
             </div>
-            <button
-              v-for="file in group.files"
-              :key="file.filename"
-              type="button"
-              class="oknte-config-item"
-              :class="{ 'oknte-config-item--active': file.filename === active?.filename }"
-              :aria-pressed="file.filename === active?.filename"
-              @click="activeFilename = file.filename"
-            >
-              <span class="oknte-config-item-name">{{ file.displayName }}</span>
-              <span v-if="file.taskIndex" class="oknte-config-item-badge">
-                -t {{ file.taskIndex }}
-              </span>
-            </button>
+            <template v-if="isGroupExpanded(group.name)">
+              <button
+                v-for="file in group.files"
+                :key="file.filename"
+                type="button"
+                class="oknte-config-item"
+                :class="{
+                  'oknte-config-item--active': file.filename === active?.filename,
+                  'oknte-config-item--muted': isCollapsibleGroup(group.name),
+                }"
+                :aria-pressed="file.filename === active?.filename"
+                @click="activeFilename = file.filename"
+              >
+                <span class="oknte-config-item-name">{{ file.displayName }}</span>
+                <span v-if="file.taskIndex" class="oknte-config-item-badge">
+                  -t {{ file.taskIndex }}
+                </span>
+              </button>
+            </template>
           </div>
         </div>
         <NoData v-else :description="t('fields.noFiles')" />
@@ -161,6 +208,9 @@ const unlisted = computed(() => {
               }}
               {{ active.source.pluginVersion || '' }}
             </a-tag>
+            <a-tag v-else-if="active.source?.kind === 'unclassified'" color="warning">
+              {{ t('fields.unclassifiedTag') }}
+            </a-tag>
           </header>
 
           <div class="oknte-stack">
@@ -169,6 +219,12 @@ const unlisted = computed(() => {
               type="warning"
               show-icon
               :message="t('fields.restricted')"
+            />
+            <a-alert
+              v-if="active.source?.kind === 'unclassified'"
+              type="warning"
+              show-icon
+              :message="t('fields.unclassifiedHint')"
             />
             <a-alert
               v-if="active.source?.metadataSource === 'json'"
@@ -265,6 +321,34 @@ const unlisted = computed(() => {
   color: var(--ant-color-text-secondary);
 }
 
+.oknte-config-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.oknte-config-group-toggle:hover {
+  color: var(--ant-color-text);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.oknte-config-group-arrow {
+  font-size: 10px;
+  transition: transform 0.15s ease;
+}
+
+.oknte-config-group-arrow--expanded {
+  transform: rotate(90deg);
+}
+
 .oknte-config-item {
   display: flex;
   align-items: center;
@@ -283,6 +367,10 @@ const unlisted = computed(() => {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
+.oknte-config-item--muted {
+  color: var(--ant-color-text-secondary);
+}
+
 .oknte-config-item:hover {
   background: var(--ant-color-primary-bg-hover);
 }
@@ -291,6 +379,7 @@ const unlisted = computed(() => {
   border-left-color: var(--ant-color-primary);
   background: var(--ant-color-primary-bg);
   font-weight: 600;
+  color: var(--ant-color-text);
 }
 
 .oknte-config-item-name {

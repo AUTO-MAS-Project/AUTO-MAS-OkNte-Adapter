@@ -18,6 +18,7 @@
 import ast
 import asyncio
 import json
+import os
 import re
 import shutil
 import time
@@ -89,6 +90,7 @@ from .config_sync import (
     safe_config_file_path,
     write_managed_configs,
 )
+from .history import FailureReplay, save_history
 from .plugin_configs import discover_plugin_configs
 from .tools.account_switch import async_switch_account
 from .tools.arguments import task_argument
@@ -100,9 +102,13 @@ from .tools.backup_archive import (
 )
 from .tools.launcher_start import (
     AUTOPLAY_ARG,
+    LAUNCHER_EXES,
+    LAUNCHER_PROFILES,
     async_start_game_via_launcher,
     async_wait_autoplay_game,
     detect_game_maintenance_text,
+    is_known_launcher_exe,
+    is_launcher_shell,
     launcher_process_paths,
 )
 from .tools.native_config import publish_staged_config
@@ -111,13 +117,11 @@ from .tools.runtime import OkNteProcessManager, runtime_dir
 logger = get_logger("OK-NTE 自动代理")
 _monotonic = time.monotonic
 
-# 异环 PC 客户端进程名固定，MAS 接管启动前据此避免重复拉起
 _NTE_CLIENT_PROCESS = "HTGame.exe"
-# 异环必须经启动器拉起（直启 HTGame.exe 会卡界面）：启动器相对目录与候选 exe
-# （国服/国际/台服，对齐 ok-nte 上游）
-_NTE_LAUNCHER_DIR = Path("Neverness To Everness/NTELauncher")
-_NTE_LAUNCHER_EXES = ("NTEGame.exe", "NTEGlobalGame.exe", "NTETWGame.exe")
-_NTE_LAUNCHER_EXES_CASEFOLD = {exe.casefold() for exe in _NTE_LAUNCHER_EXES}
+_INVALID_CLIENT_MESSAGE = (
+    "游戏可执行文件不能填异环启动器，请在游戏管理中将其改为游戏客户端（如 HTGame.exe），"
+    "启动器路径填在启动器栏"
+)
 
 # 启动方式（Game.LaunchMode）在调度台摘要里的展示文案；未知值按默认的 Autoplay 显示
 _LAUNCH_MODE_LABELS = {
@@ -133,6 +137,14 @@ _GAME_EXIT_WAIT_SECONDS = 90
 _LAUNCHER_EXIT_WAIT_SECONDS = 15
 
 
+def _same_executable_path(first: Path, second: Path | None) -> bool:
+    if second is None:
+        return False
+    return os.path.normcase(os.path.abspath(str(first))) == os.path.normcase(
+        os.path.abspath(str(second))
+    )
+
+
 def _load_nte_launcher_path(config_path: Path) -> Path | None:
     launcher_config_path = (
         config_path / "LauncherTask.json" if config_path.is_dir() else config_path
@@ -144,16 +156,13 @@ def _load_nte_launcher_path(config_path: Path) -> Path | None:
     launcher_path = Path(str(config.get("Launcher Path") or "").strip())
     if not launcher_path.is_absolute():
         return None
-    expected_dirs = tuple(part.casefold() for part in _NTE_LAUNCHER_DIR.parts)
-    actual_dirs = tuple(
-        part.casefold() for part in launcher_path.parts[-len(expected_dirs) - 1 : -1]
-    )
-    if (
-        actual_dirs != expected_dirs
-        or launcher_path.name.casefold() not in _NTE_LAUNCHER_EXES_CASEFOLD
+    if is_launcher_shell(launcher_path) or any(
+        launcher_path.parent.name.casefold() in (subdir.casefold(), "ntelauncher")
+        and launcher_path.name.casefold() == window.casefold()
+        for _, subdir, window in LAUNCHER_PROFILES
     ):
-        return None
-    return launcher_path
+        return launcher_path
+    return None
 
 
 def _yes_no(value: bool) -> str:
@@ -558,6 +567,7 @@ class AutoProxyTask(AutoProxyWorker):
         assert isinstance(config, OkNteUserConfig)
         super().__init__(expander, user, config, device=device)
         self.script_config: OkNteConfig = expander.script_config
+        self._replay = FailureReplay()
         self.game_manager: ClientProcess | None = (
             ClientProcess(device=device)
             if self.script_config.Game.Enabled
@@ -583,7 +593,6 @@ class AutoProxyTask(AutoProxyWorker):
             _monotonic(),
         )
         self.script_exe_path: Path | None = None
-        self.history = getattr(expander, "history", None)
 
         self.cur_user_item: TaskUserItem = user
         self.cur_user_uid = uuid.UUID(user.info.user_id)
@@ -592,7 +601,7 @@ class AutoProxyTask(AutoProxyWorker):
         self.config_base, self.native_base = resolve_config_base(
             self.cur_user_config, CONFIG_BASE_SHARED
         )
-        self.plan_active = self.cur_user_config.Info.PlanMode != "Fixed"
+        self.plan_active = self.cur_user_config.info.plan_mode != "Fixed"
         self.curdate = ""
         self.user_run_result_persisted = False
         self.daily_activity_required = True
@@ -632,7 +641,7 @@ class AutoProxyTask(AutoProxyWorker):
             return "请设置 OK-NTE 配置文件路径"
 
         if (
-            self.cur_user_config.Info.PlanMode != "Fixed"
+            self.cur_user_config.info.plan_mode != "Fixed"
             and self.script_config.Script.ConfigPathMode == "File"
         ):
             return "OK-NTE 计划需要文件夹配置模式，请选择日常配置所在文件夹"
@@ -649,7 +658,7 @@ class AutoProxyTask(AutoProxyWorker):
         ):
             await self._skip_before_run("今日代理次数已达上限, 跳过该账号")
             return None
-        if self.cur_user_config.Info.RemainedDay == 0:
+        if self.cur_user_config.info.remained_day == 0:
             await self._skip_before_run("账号剩余天数为 0, 跳过该账号")
             return None
 
@@ -663,11 +672,15 @@ class AutoProxyTask(AutoProxyWorker):
             and self.script_config.Game.Type == "Client"
             and self.script_config.Game.LaunchBeforeTask
         ):
-            if (
-                self.device is None
-                or client_executable_path(self.user_config, device=self.device) is None
-            ):
+            client_path = (
+                client_executable_path(self.user_config, device=self.device)
+                if self.device is not None
+                else None
+            )
+            if client_path is None:
                 return "请绑定异环客户端，确认游戏可执行文件路径"
+            if is_known_launcher_exe(client_path):
+                return _INVALID_CLIENT_MESSAGE
             if self._resolve_launcher_path(use_script_fallback=False) is None:
                 return "请设置异环启动器路径"
         if (
@@ -760,8 +773,8 @@ class AutoProxyTask(AutoProxyWorker):
         # ok-nte 日志文本已是中文，无需前置翻译；open() 记录起始偏移，只采会话内新增。
         self._prepare_log_details(
             self._resolve_log_file_path(),
-            mode=self.cur_user_config.Notify.PushLogMode,
-            enabled=self.cur_user_config.Notify.PushLogMode != "关闭",
+            mode=self.cur_user_config.notify.push_log_mode,
+            enabled=self.cur_user_config.notify.push_log_mode != "关闭",
             rotated_name=f"{self.script_log_path.stem}.%Y-%m-%d{self.script_log_path.suffix}",
         )
 
@@ -987,7 +1000,7 @@ class AutoProxyTask(AutoProxyWorker):
                 from .config import OkNtePlanKey
                 from .tools.plan import apply_plan
 
-                plan = Config.PlanConfig[self.cur_user_config.Info.PlanMode]
+                plan = Config.PlanConfig[self.cur_user_config.info.plan_mode]
                 if not isinstance(plan, OkNtePlanConfig):
                     raise ValueError("所选计划不是 OkNte 计划表")
                 plan_key = OkNtePlanKey.model_validate(plan.get_current_key())
@@ -1090,34 +1103,37 @@ class AutoProxyTask(AutoProxyWorker):
     def _resolve_launcher_path(
         self, *, use_script_fallback: bool = True
     ) -> Path | None:
-        """解析异环启动器路径（异环直启 HTGame.exe 会卡界面，必须经启动器）。
-
-        Game.Path 优先：新语义直接选启动器 exe；旧值是 HTGame.exe 时按
-        <安装根>\\Client\\... 反推 <安装根>\\NTELauncher\\<启动器>。都没有时
-        回退 ok-nte 自己的 LauncherTask.json（其注册表回退由 ok-nte 维护）。
-        """
-        # 只有宿主解析 @parent 后传入的句柄才能代表父客户端。
+        """优先使用绑定的独立启动器，再从 Client 或 hd/Client 目录推断安装根目录。"""
         if self.device is None:
             return None
-        game_path = client_launcher_path(
-            self.user_config, device=self.device
-        ) or client_executable_path(self.user_config, device=self.device)
-        if game_path is not None and game_path.is_file():
-            if (
-                game_path.suffix.casefold() == ".exe"
-                and game_path.name.casefold() != "htgame.exe"
-            ):
-                return game_path
-            for ancestor in game_path.parents:
-                if ancestor.name.casefold() == "client":
-                    global_launcher = ancestor.parent / "NTEGlobalLauncher.exe"
-                    if global_launcher.is_file():
-                        return global_launcher
-                    for exe in _NTE_LAUNCHER_EXES:
-                        candidate = ancestor.parent / "NTELauncher" / exe
+        launcher_path = client_launcher_path(self.user_config, device=self.device)
+        client_path = client_executable_path(self.user_config, device=self.device)
+        if (
+            launcher_path is not None
+            and launcher_path.is_file()
+            and not _same_executable_path(launcher_path, client_path)
+            and launcher_path.name.casefold() != _NTE_CLIENT_PROCESS.casefold()
+        ):
+            return launcher_path
+
+        if client_path is not None and client_path.is_file():
+            for ancestor in client_path.parents:
+                if ancestor.name.casefold() != "client":
+                    continue
+                for root in ancestor.parents[:2]:
+                    for _, subdir, window in LAUNCHER_PROFILES:
+                        candidate = root / subdir / window
                         if candidate.is_file():
                             return candidate
-                    break
+                    for window in LAUNCHER_EXES:
+                        candidate = root / "NTELauncher" / window
+                        if candidate.is_file():
+                            return candidate
+                    for shell, _, _ in LAUNCHER_PROFILES:
+                        candidate = root / shell
+                        if candidate.is_file():
+                            return candidate
+                break
         if use_script_fallback:
             return _load_nte_launcher_path(self.script_config_path)
         return None
@@ -1135,11 +1151,14 @@ class AutoProxyTask(AutoProxyWorker):
             client_path = client_executable_path(self.user_config, device=self.device)
             if client_path is None:
                 raise RuntimeError("请绑定异环客户端，确认游戏可执行文件路径")
+            if is_known_launcher_exe(client_path):
+                raise RuntimeError(_INVALID_CLIENT_MESSAGE)
+            client_process_name = client_path.name
             client_exe = str(client_path)
             await self._push_dispatch_log(
-                f"正在检查异环客户端进程 ({_NTE_CLIENT_PROCESS})..."
+                f"正在检查异环客户端进程 ({client_process_name})..."
             )
-            if await has_process_window(_NTE_CLIENT_PROCESS, exe=client_exe):
+            if await has_process_window(client_process_name, exe=client_exe):
                 logger.info("检测到异环客户端进程已在运行，跳过由 MAS 重复启动游戏")
                 await self._push_dispatch_log("检测到客户端已在运行，跳过启动")
                 await self._note_launch_arguments_skipped()
@@ -1214,7 +1233,7 @@ class AutoProxyTask(AutoProxyWorker):
                     message = f"{AUTOPLAY_ARG} 静默启动成功，跳过点击「开始游戏」"
                     logger.info(message)
                     await self._push_dispatch_log(message)
-                elif await has_process_window(_NTE_CLIENT_PROCESS, exe=client_exe):
+                elif await has_process_window(client_process_name, exe=client_exe):
                     # 启动器等待结束后再次确认客户端窗口，覆盖刚起窗的情况。
                     window_ready = True
                     logger.info(f"{AUTOPLAY_ARG} 等待结束后检测到客户端窗口")
@@ -1235,7 +1254,7 @@ class AutoProxyTask(AutoProxyWorker):
                 else f"客户端进程已在运行，正在等待游戏完成启动（最多 {wait_time or 60}s）..."
             )
             # 启动器只保证窗口出现，引擎还在初始化时截图仍是空图，等客户区画出来再继续
-            target = ProcessInfo(name=_NTE_CLIENT_PROCESS, exe=client_exe)
+            target = ProcessInfo(name=client_process_name, exe=client_exe)
             await wait_process_window_ready(target, wait_time)
             await self._push_dispatch_log("游戏启动完成")
             return
@@ -1344,9 +1363,9 @@ class AutoProxyTask(AutoProxyWorker):
 
     async def run_user_scripts_before(self) -> None:
         self._user_scripts_started = True
-        if getattr(self.cur_user_config.Info, "IfScriptBeforeTask", False):
+        if getattr(self.cur_user_config.info, "if_script_before_task", False):
             await execute_script_task(
-                getattr(self.cur_user_config.Info, "ScriptBeforeTask", None),
+                getattr(self.cur_user_config.info, "script_before_task", None),
                 "脚本前任务",
             )
 
@@ -1354,10 +1373,10 @@ class AutoProxyTask(AutoProxyWorker):
         if not self._user_scripts_started:
             return
         self._user_scripts_started = False
-        if getattr(self.cur_user_config.Info, "IfScriptAfterTask", False):
+        if getattr(self.cur_user_config.info, "if_script_after_task", False):
             try:
                 await execute_script_task(
-                    getattr(self.cur_user_config.Info, "ScriptAfterTask", None),
+                    getattr(self.cur_user_config.info, "script_after_task", None),
                     "脚本后任务",
                 )
             except Exception as error:
@@ -1484,6 +1503,7 @@ class AutoProxyTask(AutoProxyWorker):
             if self.run_complete:
                 break
             self._stop_daily_retry = False
+            self._replay.started = False
             begin_attempt(self, i + 1)
             logger.info(
                 f"账号 {self.cur_user_item.name} - 尝试次数: {i + 1}/{run_limit}"
@@ -1552,7 +1572,7 @@ class AutoProxyTask(AutoProxyWorker):
                 and self.script_config.Game.LaunchBeforeTask
                 and (self.game_manager is not None)
             ):
-                account_id = (self.cur_user_config.Info.Id or "").strip()
+                account_id = (self.cur_user_config.info.id or "").strip()
                 if not account_id:
                     await self._push_dispatch_log("未配置账号，跳过账号切换")
                 else:
@@ -1599,6 +1619,7 @@ class AutoProxyTask(AutoProxyWorker):
                         *self.oknte_args,
                         on_log=self._push_dispatch_log,
                     )
+                    self._replay.started = True
             except (OSError, RuntimeError) as e:
                 stopped = await self.handle_pre_oknte_error("OK-NTE 启动失败", e)
                 if not stopped:
@@ -1689,9 +1710,12 @@ class AutoProxyTask(AutoProxyWorker):
             await self.script_info.set_log(
                 f"{self.cur_user_log.status}\n正在中止相关程序"
             )
-            await self.kill_managed_process(
-                kill_game=self._mas_should_close_game_on_retry()
-            )
+            async with self._replay_before_stop(
+                final=i + 1 == run_limit or self._stop_daily_retry
+            ):
+                await self.kill_managed_process(
+                    kill_game=self._mas_should_close_game_on_retry()
+                )
             try:
                 await Notify.send_notice(
                     LocalNotice(
@@ -1817,19 +1841,19 @@ class AutoProxyTask(AutoProxyWorker):
     def _was_stopped_manually(self) -> bool:
         return bool(self.stopped_manually or getattr(self, "cancelled", False))
 
+    def _replay_before_stop(self, *, final: bool = True):
+        return self._replay.before_stop(
+            failed=final
+            and self._replay.started
+            and not (self.run_complete or self.maintenance_skipped)
+            and not self._was_stopped_manually()
+            and self.script_config.Run.failure_replay_enabled
+        )
+
     async def finish(self):
         if self._skipped_before_run:
             return
         stopped_manually = self._was_stopped_manually()
-        if self.history is not None:
-            self.history.begin_user_history_capture(
-                self.script_info,
-                self.cur_user_item,
-                failed=bool(self.cur_user_item.log_record)
-                and not self.run_complete
-                and not self.maintenance_skipped
-                and not stopped_manually,
-            )
 
         # 结束时先清理进程与监控
         if self.log_monitor is not None:
@@ -1843,7 +1867,8 @@ class AutoProxyTask(AutoProxyWorker):
                 if self.run_complete
                 else self._mas_should_close_game_on_retry()
             )
-            await self.kill_managed_process(kill_game=kill_game)
+            async with self._replay_before_stop():
+                await self.kill_managed_process(kill_game=kill_game)
 
         # box 在后台线程读取与归并，返回前已在宿主写入最终节点；
         # 采集异常使用声明中的原有提示，既不阻断脚本收尾，也不改变任务判定。
@@ -1899,12 +1924,9 @@ class AutoProxyTask(AutoProxyWorker):
             )
 
         if history_records:
-            await self.history.save_user_history(
-                history_records,
-                script=self.script_info,
-                user=self.cur_user_item,
-                log_warning=logger.opt(exception=True).warning,
-            )
+            if not self._was_stopped_manually():
+                self._replay.attach(history_records)
+            await save_history(history_records)
 
         if history_records:
             statistics = {
@@ -1961,10 +1983,10 @@ class AutoProxyTask(AutoProxyWorker):
         if self.run_complete:
             if (
                 self.cur_user_config.Data.ProxyTimes == 0
-                and self.cur_user_config.Info.RemainedDay != -1
+                and self.cur_user_config.info.remained_day != -1
             ):
-                self.cur_user_config.Info.RemainedDay = (
-                    self.cur_user_config.Info.RemainedDay - 1
+                self.cur_user_config.info.remained_day = (
+                    self.cur_user_config.info.remained_day - 1
                 )
                 await self.cur_user_config.commit()
             self.cur_user_config.Data.ProxyTimes = (
@@ -2003,9 +2025,10 @@ class AutoProxyTask(AutoProxyWorker):
                 level="error", message=f"OK-NTE 自动代理任务出现异常: {e}"
             ),
         )
-        await self.kill_managed_process(
-            kill_game=self._mas_should_close_game_on_retry()
-        )
+        async with self._replay_before_stop():
+            await self.kill_managed_process(
+                kill_game=self._mas_should_close_game_on_retry()
+            )
         await self._persist_user_run_result()
 
         # 推送通知（复用 Notify）
@@ -2056,12 +2079,13 @@ class AutoProxyTask(AutoProxyWorker):
                 use_script_fallback=use_script_fallback
             )
             if launcher_path is not None:
-                await process.kill_process(launcher_path, kill_tree=False)
-                if launcher_path.name.casefold() == "ntegloballauncher.exe":
-                    # 国际服入口会退出，实际窗口由安装目录中的独立进程承载。
-                    window_process = launcher_process_paths(launcher_path)[1]
-                    # 不结束子进程：游戏由游戏关闭策略单独处理。
-                    await process.kill_process(window_process, kill_tree=False)
+                paths = (
+                    launcher_process_paths(launcher_path)
+                    if is_launcher_shell(launcher_path)
+                    else (launcher_path,)
+                )
+                for path in paths:
+                    await process.kill_process(path, kill_tree=False)
         except Exception as e:
             logger.opt(exception=True).warning(f"中止异环启动器进程失败: {e}")
 
@@ -2113,11 +2137,19 @@ class AutoProxyTask(AutoProxyWorker):
         )
         if not (getattr(self, "exit_on_finish", False) or kill_game):
             return
-        process_name = (
-            _NTE_CLIENT_PROCESS
-            if self.script_config.Game.Type == "Client"
-            else str(self.script_config.Game.ProcessName or "").strip()
-        )
+        if self.script_config.Game.Type == "Client":
+            client_path = (
+                client_executable_path(self.user_config, device=self.device)
+                if self.device is not None
+                else None
+            )
+            process_name = (
+                client_path.name
+                if client_path is not None and not is_known_launcher_exe(client_path)
+                else _NTE_CLIENT_PROCESS
+            )
+        else:
+            process_name = str(self.script_config.Game.ProcessName or "").strip()
         if not process_name:
             return
         deadline = time.monotonic() + _GAME_EXIT_WAIT_SECONDS

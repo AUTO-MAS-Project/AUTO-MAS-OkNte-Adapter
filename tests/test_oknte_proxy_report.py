@@ -150,7 +150,7 @@ async def test_check_logs_skip_reason_on_real_task_user(
 ):
     expander, user, account = await make_expander(tmp_path)
     if remaining_days == 0:
-        account.Info.RemainedDay = 0
+        account.info.remained_day = 0
     else:
         expander.script_info._run_days = ("Monday",)
         expander.script_config.Run.ProxyTimesLimit = 1
