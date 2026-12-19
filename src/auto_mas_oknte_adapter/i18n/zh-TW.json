@@ -233,5 +233,7 @@
   "plugins.oknte_adapter.panel.plan.columns.taskType": "任務型別",
   "plugins.oknte_adapter.panel.plan.columns.reward": "具體獎勵目標",
   "plugins.oknte_adapter.panel.plan.columns.material": "材料序號",
-  "plugins.oknte_adapter.panel.plan.columns.hunt": "追獵目標"
+  "plugins.oknte_adapter.panel.plan.columns.hunt": "追獵目標",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.label": "OBS 失敗重播",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.tip": "僅在此託管的帳號最終失敗時儲存重播。請先在工具箱中設定並啟用「OBS 失敗重播」。"
 }

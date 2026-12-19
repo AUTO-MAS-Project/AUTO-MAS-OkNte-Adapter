@@ -233,5 +233,7 @@
   "plugins.oknte_adapter.panel.plan.columns.taskType": "Uppgift typ",
   "plugins.oknte_adapter.panel.plan.columns.reward": "Belöningsmål",
   "plugins.oknte_adapter.panel.plan.columns.material": "Materialindex",
-  "plugins.oknte_adapter.panel.plan.columns.hunt": "Hunt mål"
+  "plugins.oknte_adapter.panel.plan.columns.hunt": "Hunt mål",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.label": "OBS-repris vid fel",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.tip": "Spara en repris endast när ett konto i den här konfigurationen misslyckas efter sista försöket. Konfigurera och aktivera OBS i verktygslådan först."
 }

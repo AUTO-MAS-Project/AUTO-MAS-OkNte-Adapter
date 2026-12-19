@@ -233,5 +233,7 @@
   "plugins.oknte_adapter.panel.plan.columns.taskType": "タスク種別",
   "plugins.oknte_adapter.panel.plan.columns.reward": "報酬の対象",
   "plugins.oknte_adapter.panel.plan.columns.material": "素材番号",
-  "plugins.oknte_adapter.panel.plan.columns.hunt": "討伐対象"
+  "plugins.oknte_adapter.panel.plan.columns.hunt": "討伐対象",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.label": "OBS 失敗時のリプレイ",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.tip": "この設定のアカウントで最終的に失敗した場合のみリプレイを保存します。先にツールボックスで OBS リプレイを設定し、有効にしてください。"
 }

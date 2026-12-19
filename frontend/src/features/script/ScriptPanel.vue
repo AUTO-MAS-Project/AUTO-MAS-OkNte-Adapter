@@ -103,6 +103,12 @@ function chooseRoot() {
     panel.notify('success', t('common.saved'))
   })
 }
+
+const replayHint = computed(() =>
+  panel.groups.value.find(group => group.name === 'Run')?.hints.find(
+    hint => hint.field === 'failure_replay_enabled'
+  )
+)
 </script>
 
 <template>
@@ -270,6 +276,14 @@ function chooseRoot() {
             />
           </a-col>
         </a-row>
+        <SwitchTile
+          v-if="replayHint"
+          :checked="config.Run?.failure_replay_enabled === true"
+          :title="panel.t('script.config.Run.failure_replay_enabled.label')"
+          :description="panel.t('script.config.Run.failure_replay_enabled.tip')"
+          :disabled="disabled || !replayHint.editable"
+          @change="saveField('Run', 'failure_replay_enabled', $event)"
+        />
       </fieldset>
     </SectionCard>
   </a-form>

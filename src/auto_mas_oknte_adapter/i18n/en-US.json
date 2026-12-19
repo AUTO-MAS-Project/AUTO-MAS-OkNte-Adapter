@@ -233,5 +233,7 @@
   "plugins.oknte_adapter.panel.plan.columns.taskType": "Task type",
   "plugins.oknte_adapter.panel.plan.columns.reward": "Reward target",
   "plugins.oknte_adapter.panel.plan.columns.material": "Material index",
-  "plugins.oknte_adapter.panel.plan.columns.hunt": "Hunt target"
+  "plugins.oknte_adapter.panel.plan.columns.hunt": "Hunt target",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.label": "OBS Failure Replay",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.tip": "Save a replay only after the final failure of an account in this configuration. Set up and enable OBS Failure Replay in the toolbox first."
 }

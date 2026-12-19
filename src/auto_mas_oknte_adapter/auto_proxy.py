@@ -90,6 +90,7 @@ from .config_sync import (
     safe_config_file_path,
     write_managed_configs,
 )
+from .history import FailureReplay, save_history
 from .plugin_configs import discover_plugin_configs
 from .tools.account_switch import async_switch_account
 from .tools.arguments import task_argument
@@ -566,6 +567,7 @@ class AutoProxyTask(AutoProxyWorker):
         assert isinstance(config, OkNteUserConfig)
         super().__init__(expander, user, config, device=device)
         self.script_config: OkNteConfig = expander.script_config
+        self._replay = FailureReplay()
         self.game_manager: ClientProcess | None = (
             ClientProcess(device=device)
             if self.script_config.Game.Enabled
@@ -591,7 +593,6 @@ class AutoProxyTask(AutoProxyWorker):
             _monotonic(),
         )
         self.script_exe_path: Path | None = None
-        self.history = getattr(expander, "history", None)
 
         self.cur_user_item: TaskUserItem = user
         self.cur_user_uid = uuid.UUID(user.info.user_id)
@@ -1502,6 +1503,7 @@ class AutoProxyTask(AutoProxyWorker):
             if self.run_complete:
                 break
             self._stop_daily_retry = False
+            self._replay.started = False
             begin_attempt(self, i + 1)
             logger.info(
                 f"账号 {self.cur_user_item.name} - 尝试次数: {i + 1}/{run_limit}"
@@ -1617,6 +1619,7 @@ class AutoProxyTask(AutoProxyWorker):
                         *self.oknte_args,
                         on_log=self._push_dispatch_log,
                     )
+                    self._replay.started = True
             except (OSError, RuntimeError) as e:
                 stopped = await self.handle_pre_oknte_error("OK-NTE 启动失败", e)
                 if not stopped:
@@ -1707,9 +1710,12 @@ class AutoProxyTask(AutoProxyWorker):
             await self.script_info.set_log(
                 f"{self.cur_user_log.status}\n正在中止相关程序"
             )
-            await self.kill_managed_process(
-                kill_game=self._mas_should_close_game_on_retry()
-            )
+            async with self._replay_before_stop(
+                final=i + 1 == run_limit or self._stop_daily_retry
+            ):
+                await self.kill_managed_process(
+                    kill_game=self._mas_should_close_game_on_retry()
+                )
             try:
                 await Notify.send_notice(
                     LocalNotice(
@@ -1835,19 +1841,19 @@ class AutoProxyTask(AutoProxyWorker):
     def _was_stopped_manually(self) -> bool:
         return bool(self.stopped_manually or getattr(self, "cancelled", False))
 
+    def _replay_before_stop(self, *, final: bool = True):
+        return self._replay.before_stop(
+            failed=final
+            and self._replay.started
+            and not (self.run_complete or self.maintenance_skipped)
+            and not self._was_stopped_manually()
+            and self.script_config.Run.failure_replay_enabled
+        )
+
     async def finish(self):
         if self._skipped_before_run:
             return
         stopped_manually = self._was_stopped_manually()
-        if self.history is not None:
-            self.history.begin_user_history_capture(
-                self.script_info,
-                self.cur_user_item,
-                failed=bool(self.cur_user_item.log_record)
-                and not self.run_complete
-                and not self.maintenance_skipped
-                and not stopped_manually,
-            )
 
         # 结束时先清理进程与监控
         if self.log_monitor is not None:
@@ -1861,7 +1867,8 @@ class AutoProxyTask(AutoProxyWorker):
                 if self.run_complete
                 else self._mas_should_close_game_on_retry()
             )
-            await self.kill_managed_process(kill_game=kill_game)
+            async with self._replay_before_stop():
+                await self.kill_managed_process(kill_game=kill_game)
 
         # box 在后台线程读取与归并，返回前已在宿主写入最终节点；
         # 采集异常使用声明中的原有提示，既不阻断脚本收尾，也不改变任务判定。
@@ -1917,12 +1924,9 @@ class AutoProxyTask(AutoProxyWorker):
             )
 
         if history_records:
-            await self.history.save_user_history(
-                history_records,
-                script=self.script_info,
-                user=self.cur_user_item,
-                log_warning=logger.opt(exception=True).warning,
-            )
+            if not self._was_stopped_manually():
+                self._replay.attach(history_records)
+            await save_history(history_records)
 
         if history_records:
             statistics = {
@@ -2021,9 +2025,10 @@ class AutoProxyTask(AutoProxyWorker):
                 level="error", message=f"OK-NTE 自动代理任务出现异常: {e}"
             ),
         )
-        await self.kill_managed_process(
-            kill_game=self._mas_should_close_game_on_retry()
-        )
+        async with self._replay_before_stop():
+            await self.kill_managed_process(
+                kill_game=self._mas_should_close_game_on_retry()
+            )
         await self._persist_user_run_result()
 
         # 推送通知（复用 Notify）

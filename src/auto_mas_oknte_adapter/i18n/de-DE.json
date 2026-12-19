@@ -233,5 +233,7 @@
   "plugins.oknte_adapter.panel.plan.columns.taskType": "Aufgabentyp",
   "plugins.oknte_adapter.panel.plan.columns.reward": "Ziel für die Belohnung",
   "plugins.oknte_adapter.panel.plan.columns.material": "Sachverzeichnis",
-  "plugins.oknte_adapter.panel.plan.columns.hunt": "Jagdziel"
+  "plugins.oknte_adapter.panel.plan.columns.hunt": "Jagdziel",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.label": "OBS-Wiederholung bei Fehlern",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.tip": "Speichert für diese Konfiguration nur beim endgültigen Fehlschlag eines Kontos ein Replay. Zuerst das OBS-Plugin in der Werkzeugkiste einrichten und aktivieren."
 }

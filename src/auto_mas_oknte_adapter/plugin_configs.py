@@ -84,9 +84,7 @@ _BUILTIN_TRIGGER_NAMES = {
 }
 _BUILTIN_GROUPS: dict[str, str] = {
     **{
-        name.casefold(): (
-            "触发配置" if name in _BUILTIN_TRIGGER_NAMES else "任务配置"
-        )
+        name.casefold(): ("触发配置" if name in _BUILTIN_TRIGGER_NAMES else "任务配置")
         for name in _BUILTIN_NAMES
     },
     **{

@@ -233,5 +233,7 @@
   "plugins.oknte_adapter.panel.plan.columns.taskType": "任务类型",
   "plugins.oknte_adapter.panel.plan.columns.reward": "具体奖励目标",
   "plugins.oknte_adapter.panel.plan.columns.material": "材料序号",
-  "plugins.oknte_adapter.panel.plan.columns.hunt": "追猎目标"
+  "plugins.oknte_adapter.panel.plan.columns.hunt": "追猎目标",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.label": "OBS 失败回放",
+  "plugins.oknte_adapter.script.config.Run.failure_replay_enabled.tip": "仅在本托管的账号最终失败时保存回放。需在工具箱中配置并启用「OBS 失败回放」。"
 }
