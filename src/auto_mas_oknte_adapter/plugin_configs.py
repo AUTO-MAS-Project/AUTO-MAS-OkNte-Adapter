@@ -213,7 +213,9 @@ class PluginConfigCatalog:
     entries_by_key: dict[str, PluginConfigEntry] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.entries_by_key = {entry.filename.casefold(): entry for entry in self.entries}
+        self.entries_by_key = {
+            entry.filename.casefold(): entry for entry in self.entries
+        }
 
     def get_entry(self, filename: str) -> PluginConfigEntry | None:
         return self.entries_by_key.get(filename.casefold())
@@ -596,7 +598,9 @@ def _read_field_metadata(
         list_mode = spec.get("listMode", spec.get("list_mode"))
         if list_mode not in ("multiple", "ordered"):
             list_mode = (
-                "multiple" if widget in {"multi_selection", "multi_select"} else "ordered"
+                "multiple"
+                if widget in {"multi_selection", "multi_select"}
+                else "ordered"
             )
 
         raw_allow_dup = spec.get("allow_duplication", spec.get("allowDuplication"))
@@ -800,7 +804,11 @@ def _imported_symbols(tree: ast.Module) -> dict[str, tuple[str, str]]:
     """收集顶层 `from module import Symbol [as Alias]` 映射，仅用于受限基类常量解析。"""
     imports: dict[str, tuple[str, str]] = {}
     for statement in tree.body:
-        if isinstance(statement, ast.ImportFrom) and statement.level == 0 and statement.module:
+        if (
+            isinstance(statement, ast.ImportFrom)
+            and statement.level == 0
+            and statement.module
+        ):
             for alias in statement.names:
                 if alias.name == "*":
                     continue
@@ -1089,7 +1097,9 @@ def _read_plugin(
         plugin.warnings.append(warning)
         for class_name in sorted(classes):
             entries.append(
-                _fallback_entry(class_name, plugin=plugin, status=status, warning=warning)
+                _fallback_entry(
+                    class_name, plugin=plugin, status=status, warning=warning
+                )
             )
 
     sources: dict[tuple[str, ...], set[str]] = {}

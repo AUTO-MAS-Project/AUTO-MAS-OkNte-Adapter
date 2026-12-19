@@ -157,9 +157,7 @@ def _resolved(path: Path) -> Path:
         raise
 
 
-def _check_directory(
-    path: Path, *, reject_symlink: bool, allow_missing: bool
-) -> None:
+def _check_directory(path: Path, *, reject_symlink: bool, allow_missing: bool) -> None:
     info = _path_info(path)
     if info is None:
         if not allow_missing:
@@ -174,9 +172,7 @@ def _check_directory(
         raise UnsafeConfigPathError(f"配置目录路径指向非目录：{path}")
 
 
-def _checked_descendant(
-    root: Path, parts: tuple[str, ...], *, file: bool
-) -> Path:
+def _checked_descendant(root: Path, parts: tuple[str, ...], *, file: bool) -> Path:
     """验证静态扫描根下的每一级路径，并要求目标存在。"""
     _check_directory(root, reject_symlink=True, allow_missing=False)
     resolved_root = _resolved(root)
@@ -206,9 +202,7 @@ def safe_config_file_path(
 ) -> Path:
     """校验配置目录和文件，并返回保留实际文件名的路径。"""
     _validate_path_component(filename)
-    _check_directory(
-        config_dir, reject_symlink=reject_dir_symlink, allow_missing=True
-    )
+    _check_directory(config_dir, reject_symlink=reject_dir_symlink, allow_missing=True)
     target = config_dir / filename
     info = _path_info(target)
     if info is not None:
@@ -387,11 +381,7 @@ def sync_quick_config(
                 native=False,
             )
             continue
-        if (
-            not explicit
-            and key not in _BUILTIN_EDITABLE_KEYS
-            and entry is None
-        ):
+        if not explicit and key not in _BUILTIN_EDITABLE_KEYS and entry is None:
             continue
         quick_name = (panel_matches or native_matches or [filename])[0]
         native_name = (native_matches or [filename])[0]
